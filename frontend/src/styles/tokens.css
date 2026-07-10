@@ -1,0 +1,62 @@
+:root {
+  /* 医疗绿色主色系 - 湖北医药学院校徽绿 */
+  --med-primary: #00a896;
+  --med-primary-light: #4dc4b8;
+  --med-primary-dark: #00796b;
+  --med-primary-light-3: #33b9ae;
+  --med-primary-light-5: #80d0c8;
+  --med-primary-light-7: #b3e2dc;
+  --med-primary-light-8: #ccede8;
+  --med-primary-light-9: #e0f3f0;
+  
+  /* 语义色 */
+  --med-success: #67c23a;
+  --med-warning: #e6a23c;
+  --med-danger: #f56c6c;
+  --med-info: #909399;
+  
+  /* 文本色 */
+  --med-text-primary: #303133;
+  --med-text-regular: #606266;
+  --med-text-secondary: #909399;
+  --med-text-placeholder: #c0c4cc;
+  
+  /* 背景色 */
+  --med-bg-page: #f5f7fa;
+  --med-bg-card: #ffffff;
+  
+  /* 边框 */
+  --med-border: #e4e7ed;
+  --med-border-light: #ebeef5;
+  
+  /* 间距 */
+  --med-gap-sm: 8px;
+  --med-gap-md: 16px;
+  --med-gap-lg: 24px;
+  
+  /* 圆角 */
+  --med-radius: 8px;
+  --med-radius-sm: 4px;
+  
+  /* 阴影 */
+  --med-shadow: 0 2px 12px rgba(0,0,0,0.08);
+  --med-shadow-light: 0 2px 4px rgba(0,0,0,0.04);
+  
+  /* 覆盖 Element Plus CSS 变量 */
+  --el-color-primary: #00a896;
+  --el-color-primary-light-3: #33b9ae;
+  --el-color-primary-light-5: #80d0c8;
+  --el-color-primary-light-7: #b3e2dc;
+  --el-color-primary-light-8: #ccede8;
+  --el-color-primary-light-9: #e0f3f0;
+  --el-color-primary-dark-2: #00796b;
+  --el-color-success: #67c23a;
+  --el-color-warning: #e6a23c;
+  --el-color-danger: #f56c6c;
+  --el-color-info: #909399;
+  --el-text-color-primary: #303133;
+  --el-text-color-regular: #606266;
+  --el-text-color-secondary: #909399;
+  --el-border-color: #e4e7ed;
+  --el-bg-color-page: #f5f7fa;
+}
