@@ -1,48 +1,100 @@
 :root {
-  /* 医疗绿色主色系 - 湖北医药学院校徽绿 */
+  /* ===== 医疗主题色系 V2 - 湖北医药学院校徽绿（深度增强）===== */
   --med-primary: #00a896;
   --med-primary-light: #4dc4b8;
   --med-primary-dark: #00796b;
+  --med-primary-darker: #004d44;
   --med-primary-light-3: #33b9ae;
   --med-primary-light-5: #80d0c8;
   --med-primary-light-7: #b3e2dc;
   --med-primary-light-8: #ccede8;
   --med-primary-light-9: #e0f3f0;
-  
-  /* 语义色 */
-  --med-success: #67c23a;
-  --med-warning: #e6a23c;
-  --med-danger: #f56c6c;
-  --med-info: #909399;
-  
-  /* 文本色 */
-  --med-text-primary: #303133;
-  --med-text-regular: #606266;
-  --med-text-secondary: #909399;
-  --med-text-placeholder: #c0c4cc;
-  
-  /* 背景色 */
-  --med-bg-page: #f5f7fa;
+
+  /* 辅助色 - 科技蓝（用于强调与渐变） */
+  --med-accent: #0288d1;
+  --med-accent-light: #4fc3f7;
+  --med-accent-dark: #01579b;
+
+  /* 语义色（提亮饱和度） */
+  --med-success: #52c41a;
+  --med-warning: #faad14;
+  --med-danger: #ff4d4f;
+  --med-info: #8c8c8c;
+
+  /* 文本色（精细化层级） */
+  --med-text-primary: #1a2b33;
+  --med-text-regular: #4a5c66;
+  --med-text-secondary: #8a9ba3;
+  --med-text-placeholder: #b5c0c5;
+  --med-text-inverse: #ffffff;
+
+  /* 背景色（更柔和的层次） */
+  --med-bg-page: #eef3f5;
+  --med-bg-page-2: #e6eef0;
   --med-bg-card: #ffffff;
-  
+  --med-bg-card-soft: #f8fbfc;
+  --med-bg-overlay: rgba(26, 43, 51, 0.45);
+  --med-bg-glass: rgba(255, 255, 255, 0.72);
+  --med-bg-glass-strong: rgba(255, 255, 255, 0.88);
+
   /* 边框 */
-  --med-border: #e4e7ed;
-  --med-border-light: #ebeef5;
-  
-  /* 间距 */
+  --med-border: #d8e0e3;
+  --med-border-light: #e8eef0;
+  --med-border-lighter: #f0f4f5;
+
+  /* 间距（细化层级） */
+  --med-gap-xs: 4px;
   --med-gap-sm: 8px;
   --med-gap-md: 16px;
   --med-gap-lg: 24px;
-  
+  --med-gap-xl: 32px;
+
   /* 圆角 */
-  --med-radius: 8px;
-  --med-radius-sm: 4px;
-  
-  /* 阴影 */
-  --med-shadow: 0 2px 12px rgba(0,0,0,0.08);
-  --med-shadow-light: 0 2px 4px rgba(0,0,0,0.04);
-  
-  /* 覆盖 Element Plus CSS 变量 */
+  --med-radius: 10px;
+  --med-radius-sm: 6px;
+  --med-radius-lg: 14px;
+  --med-radius-xl: 20px;
+  --med-radius-pill: 999px;
+
+  /* 阴影（分层、带主色调染色） */
+  --med-shadow-xs: 0 1px 2px rgba(0, 60, 55, 0.04);
+  --med-shadow-sm: 0 2px 8px rgba(0, 60, 55, 0.06);
+  --med-shadow: 0 4px 16px rgba(0, 60, 55, 0.08);
+  --med-shadow-md: 0 6px 20px rgba(0, 60, 55, 0.10);
+  --med-shadow-lg: 0 12px 32px rgba(0, 60, 55, 0.14);
+  --med-shadow-primary: 0 8px 24px rgba(0, 168, 150, 0.25);
+  --med-shadow-primary-sm: 0 4px 12px rgba(0, 168, 150, 0.18);
+  --med-shadow-light: 0 2px 4px rgba(0, 60, 55, 0.04);
+
+  /* 渐变（V2 视觉核心） */
+  --med-gradient-primary: linear-gradient(135deg, #00a896 0%, #00b4a0 45%, #0288d1 100%);
+  --med-gradient-primary-soft: linear-gradient(135deg, #e0f3f0 0%, #f0f7fb 100%);
+  --med-gradient-primary-dark: linear-gradient(135deg, #00796b 0%, #00a896 50%, #0288d1 100%);
+  --med-gradient-header: linear-gradient(90deg, #00796b 0%, #00a896 50%, #00b4a0 100%);
+  --med-gradient-accent: linear-gradient(135deg, #0288d1 0%, #4fc3f7 100%);
+  --med-gradient-success: linear-gradient(135deg, #52c41a 0%, #95de64 100%);
+  --med-gradient-warning: linear-gradient(135deg, #faad14 0%, #ffd666 100%);
+  --med-gradient-danger: linear-gradient(135deg, #ff4d4f 0%, #ff7875 100%);
+  --med-gradient-card: linear-gradient(145deg, #ffffff 0%, #f8fbfc 100%);
+  --med-gradient-page: radial-gradient(at 0% 0%, rgba(0, 168, 150, 0.06) 0%, transparent 50%),
+                       radial-gradient(at 100% 0%, rgba(2, 136, 209, 0.05) 0%, transparent 50%),
+                       linear-gradient(180deg, #eef3f5 0%, #e6eef0 100%);
+
+  /* 玻璃态 */
+  --med-glass-blur: 12px;
+  --med-glass-border: rgba(255, 255, 255, 0.6);
+  --med-glass-shadow: 0 8px 32px rgba(0, 60, 55, 0.12);
+
+  /* 动效曲线 */
+  --med-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --med-ease-out: cubic-bezier(0.0, 0, 0.2, 1);
+  --med-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --med-ease-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --med-duration-fast: 0.15s;
+  --med-duration: 0.25s;
+  --med-duration-slow: 0.4s;
+
+  /* 覆盖 Element Plus CSS 变量（V2 精调） */
   --el-color-primary: #00a896;
   --el-color-primary-light-3: #33b9ae;
   --el-color-primary-light-5: #80d0c8;
@@ -50,13 +102,22 @@
   --el-color-primary-light-8: #ccede8;
   --el-color-primary-light-9: #e0f3f0;
   --el-color-primary-dark-2: #00796b;
-  --el-color-success: #67c23a;
-  --el-color-warning: #e6a23c;
-  --el-color-danger: #f56c6c;
-  --el-color-info: #909399;
-  --el-text-color-primary: #303133;
-  --el-text-color-regular: #606266;
-  --el-text-color-secondary: #909399;
-  --el-border-color: #e4e7ed;
-  --el-bg-color-page: #f5f7fa;
+  --el-color-success: #52c41a;
+  --el-color-warning: #faad14;
+  --el-color-danger: #ff4d4f;
+  --el-color-info: #8c8c8c;
+  --el-text-color-primary: #1a2b33;
+  --el-text-color-regular: #4a5c66;
+  --el-text-color-secondary: #8a9ba3;
+  --el-border-color: #d8e0e3;
+  --el-border-color-light: #e8eef0;
+  --el-bg-color: #ffffff;
+  --el-bg-color-page: #eef3f5;
+  --el-bg-color-overlay: #ffffff;
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+  --el-box-shadow: 0 4px 16px rgba(0, 60, 55, 0.08);
+  --el-box-shadow-light: 0 2px 8px rgba(0, 60, 55, 0.06);
+  --el-fill-color-blank: #ffffff;
+  --el-fill-color-light: #f8fbfc;
 }
