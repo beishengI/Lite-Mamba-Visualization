@@ -1,0 +1,138 @@
+/* ===================================================================
+   设计令牌 — 编辑/临床美学
+   灵感来源：医学期刊 × 数据新闻 × 印刷品味
+   核心原则：一种强调色、衬线展示字 + 无衬线正文、发丝级分隔
+   =================================================================== */
+
+:root {
+  /* ---- 墨色与纸色（暖灰背景，避开冷冰冰的 #f5f7fa） ---- */
+  --paper:        #FAF8F4;   /* 主背景：暖白纸感 */
+  --paper-soft:   #F3F0E9;   /* 次背景：略深的米白 */
+  --surface:      #FFFFFF;   /* 卡面 */
+  --surface-sunk: #F5F2EC;   /* 凹陷区 / 表头底色 */
+
+  /* ---- 文字色阶（从浓到淡） ---- */
+  --ink-1: #1A1A1A;   /* 主标题：浓墨 */
+  --ink-2: #2E2E2E;   /* 正文 */
+  --ink-3: #555555;   /* 次要文字 */
+  --ink-4: #7A7A7A;   /* 辅助文字 */
+  --ink-5: #A8A39A;   /* 占位 / 最弱 */
+
+  /* ---- 发丝级分隔线（暖灰，避免冷蓝灰） ---- */
+  --rule:        #E5E1D8;
+  --rule-strong: #D4CFC2;
+
+  /* ---- 唯一强调色：临床绿（保留湖北医药学院校徽绿基因，但收敛使用） ---- */
+  --accent:         #00857A;
+  --accent-deep:    #006B62;
+  --accent-soft:    #E6F2F0;
+  --accent-ink:     #004A44;
+
+  /* ---- 语义色（编辑式低饱和，而非 Element Plus 默认的鲜亮） ---- */
+  --signal-pos: #2F7A3E;   /* 正向（绿） */
+  --signal-neg: #B0341E;   /* 负向（砖红） */
+  --signal-warn:#A66B0E;   /* 提示（琥珀） */
+  --signal-info:#3D6B7A;   /* 信息（青灰） */
+
+  /* ---- 肿瘤区域配色（更克制的科研色，替代原 #E74C3C/#2ECC71/#3498DB 三原色感） ---- */
+  --region-ncr:   #B0341E;   /* NCR/NET — 砖红 */
+  --region-edema: #2F7A3E;   /* Edema  — 深绿 */
+  --region-et:    #2856A0;   /* ET     — 深蓝 */
+
+  /* ---- 字体系统（避免 Inter / Roboto / Arial 等 AI slop 默认） ---- */
+  --font-display: 'Source Serif 4', 'Source Serif Pro', 'Songti SC', 'Noto Serif SC', Georgia, serif;
+  --font-body:    'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono:    'IBM Plex Mono', 'JetBrains Mono', 'SF Mono', Consolas, monospace;
+
+  /* ---- 字号阶梯（基于 1.250 大三度） ---- */
+  --fs-display: 32px;   /* 页面主标题 */
+  --fs-h1:      22px;   /* 章节标题 */
+  --fs-h2:      16px;   /* 卡片标题 */
+  --fs-body:    14px;   /* 正文 */
+  --fs-meta:    13px;   /* 元信息 */
+  --fs-micro:   11px;   /* 标签 / 微注 */
+  --fs-data:    28px;   /* 大数据值 */
+  --fs-data-lg: 40px;   /* 巨数据值 */
+
+  /* ---- 行高 ---- */
+  --lh-tight:   1.15;
+  --lh-snug:    1.3;
+  --lh-normal:  1.55;
+  --lh-loose:   1.7;
+
+  /* ---- 字间距（衬线展示字需要适度紧致） ---- */
+  --ls-display: -0.01em;
+  --ls-meta:    0.04em;
+  --ls-caps:    0.08em;
+
+  /* ---- 间距（8 点栅格，更紧凑） ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+  --sp-12: 48px;
+
+  /* ---- 圆角（编辑式偏方，避免过度圆润的 AI 感） ---- */
+  --r-sharp: 0px;       /* 表格、分隔线区 */
+  --r-subtle: 2px;      /* 卡片、按钮 */
+  --r-soft: 4px;        /* 输入框、徽章 */
+  --r-pill: 999px;      /* 仅用于小圆点 */
+
+  /* ---- 阴影（极克制，发丝级或无阴影，避免 floating glow） ---- */
+  --shadow-none:  none;
+  --shadow-hair:  0 0 0 1px var(--rule);
+  --shadow-lift:  0 1px 0 var(--rule), 0 4px 12px -8px rgba(26,26,26,0.08);
+
+  /* ---- 过渡 ---- */
+  --t-fast: 120ms ease-out;
+  --t-med:  220ms ease-out;
+
+  /* ===================================================================
+     覆盖 Element Plus 默认变量（统一到上述令牌）
+     =================================================================== */
+  --el-color-primary:           var(--accent);
+  --el-color-primary-light-3:   #4DA59E;
+  --el-color-primary-light-5:   #80B8B2;
+  --el-color-primary-light-7:   #B3D4D0;
+  --el-color-primary-light-8:   #CCE2DF;
+  --el-color-primary-light-9:   var(--accent-soft);
+  --el-color-primary-dark-2:    var(--accent-deep);
+
+  --el-color-success: var(--signal-pos);
+  --el-color-warning: var(--signal-warn);
+  --el-color-danger:  var(--signal-neg);
+  --el-color-error:   var(--signal-neg);
+  --el-color-info:    var(--signal-info);
+
+  --el-text-color-primary:     var(--ink-1);
+  --el-text-color-regular:     var(--ink-2);
+  --el-text-color-secondary:   var(--ink-3);
+  --el-text-color-placeholder: var(--ink-5);
+
+  --el-border-color:         var(--rule);
+  --el-border-color-light:   var(--rule);
+  --el-border-color-lighter: var(--rule);
+  --el-border-color-extra-light: var(--rule);
+
+  --el-bg-color:      var(--surface);
+  --el-bg-color-page: var(--paper);
+  --el-bg-color-overlay: var(--surface);
+  --el-fill-color:        var(--paper-soft);
+  --el-fill-color-light:  var(--paper-soft);
+  --el-fill-color-lighter:var(--paper-soft);
+  --el-fill-color-blank:  var(--surface);
+
+  --el-border-radius-base:  var(--r-soft);
+  --el-border-radius-small: var(--r-subtle);
+  --el-border-radius-round: var(--r-soft);
+
+  --el-font-family: var(--font-body);
+
+  --el-box-shadow:        var(--shadow-lift);
+  --el-box-shadow-light:  var(--shadow-hair);
+  --el-box-shadow-lighter:var(--shadow-hair);
+}
