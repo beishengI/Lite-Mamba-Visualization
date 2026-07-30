@@ -55,6 +55,12 @@ const router = createRouter({
       component: () => import('../views/ReportExport.vue'),
       meta: { title: '报告导出' },
     },
+    {
+      path: '/showcase',
+      name: 'ComponentShowcase',
+      component: () => import('../views/ComponentShowcase.vue'),
+      meta: { title: 'UI 实验室' },
+    },
     // 404 兜底：未匹配路由统一回到 Dashboard
     {
       path: '/:pathMatch(.*)*',
@@ -63,7 +69,7 @@ const router = createRouter({
     },
   ],
   // 滚动行为：切页回到顶部；浏览器前进/后退保留滚动位置
-  scrollBehavior(to, from, savedPosition) {
+  scrollBehavior(to, _from, savedPosition) {
     if (savedPosition) return savedPosition
     // 锚点跳转
     if (to.hash) return { el: to.hash, behavior: 'smooth' }

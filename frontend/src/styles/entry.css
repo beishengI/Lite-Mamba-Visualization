@@ -1,0 +1,148 @@
+/* ============================================================
+   Page Entry Animations
+   ────────────────────────────────────────────────────────────
+   期刊封面翻开式入场序列（由 .page-masthead 触发的子元素级联动画）
+   序列：
+     0ms  → .eyebrow 从左滑入 + 标尺线 scaleX 0→1
+   150ms  → 标题（KineticTitle 字符级揭示）
+   350ms  → .page-deck 副标题淡入上移
+   300ms  → .masthead-right / .masthead-meta 从右滑入
+   100ms  → 顶部 PageEntry 扫描线扫过
+   ============================================================ */
+
+/* 整体节奏容器：仅控制子元素的入场时间线 */
+.page-masthead {
+  position: relative;
+  isolation: isolate;
+}
+
+/* ────────────────────────────────────────────────────────────
+   章节标记：用脑肿瘤图示作为 § 替代符号
+   eyebrow-no 内部只放数字（如 "01"），§ 字符由 ::before 渲染
+   视觉效果：脑部轮廓 + 琥珀色肿瘤高亮（与 UploadIllustration 同语系）
+   ──────────────────────────────────────────────────────────── */
+.eyebrow-no {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  font-feature-settings: "tnum";
+  font-variant-numeric: tabular-nums;
+}
+
+.eyebrow-no::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none'><g stroke='%230c5e57' stroke-width='1' stroke-linecap='round' stroke-linejoin='round' fill='rgba(12, 94, 87, 0.12)'><path d='M 8 1.5 C 5 1.5 3 3.5 3 6 C 1.8 6.5 1.4 8 2.2 9 C 2.2 11 4 13 6 13 C 6.8 14 7.4 14.5 8 14.5 C 8.6 14.5 9.2 14 10 13 C 12 13 13.8 11 13.8 9 C 14.6 8 14.2 6.5 13 6 C 13 3.5 11 1.5 8 1.5 Z'/><line x1='8' y1='2' x2='8' y2='14' stroke-dasharray='0.6 0.6' stroke-width='0.4'/><path d='M 5 4 C 5.4 4.6 5.4 5.4 5 6'/><path d='M 11 4 C 10.6 4.6 10.6 5.4 11 6'/><path d='M 5 8 C 5.4 8.6 5.4 9.4 5 10'/><path d='M 11 8 C 10.6 8.6 10.6 9.4 11 10'/></g><circle cx='6.2' cy='7.8' r='1.6' fill='%23f59e0b' opacity='0.7'/><circle cx='6.2' cy='7.8' r='2.4' stroke='%23f59e0b' stroke-width='0.4' stroke-dasharray='0.4 0.4' fill='none' opacity='0.6'/></svg>");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+}
+
+/* ────────────────────────────────────────────────────────────
+   副标题 / 章节说明：单行展示全部长文，不破坏页头版式
+   - 强制单行（white-space: nowrap）
+   - 不截断（无 ellipsis），保证全文可见
+   - overflow: visible 允许文本溢出而不被裁剪
+   - 不影响页面其它元素的布局
+   ──────────────────────────────────────────────────────────── */
+.page-deck,
+.section-desc {
+  white-space: nowrap;
+  overflow: visible;
+  max-width: none;
+  display: block;
+  flex-shrink: 0;
+}
+
+@keyframes sr-eyebrow-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes sr-rule-draw {
+  from {
+    transform: scaleX(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+@keyframes sr-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sr-meta-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* 应用动画 */
+.page-masthead .eyebrow,
+.page-masthead .page-eyebrow {
+  animation: sr-eyebrow-in 500ms 0ms both cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: left center;
+}
+
+/* 标尺横线（kicker-sep 之后的 rule） */
+.page-masthead .kicker-sep,
+.page-masthead .kicker-rule,
+.page-masthead .eyebrow-sep {
+  display: inline-block;
+  transform-origin: left center;
+  animation: sr-rule-draw 700ms 100ms both cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* 副标题 */
+.page-masthead .page-sub,
+.page-masthead .page-deck,
+.page-masthead .masthead-sub {
+  animation: sr-fade-up 600ms 350ms both cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* 右侧元信息 */
+.page-masthead .masthead-right,
+.page-masthead .masthead-meta {
+  animation: sr-meta-in 500ms 300ms both cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-masthead .eyebrow,
+  .page-masthead .page-eyebrow,
+  .page-masthead .kicker-sep,
+  .page-masthead .kicker-rule,
+  .page-masthead .page-sub,
+  .page-masthead .page-deck,
+  .page-masthead .masthead-sub,
+  .page-masthead .masthead-right,
+  .page-masthead .masthead-meta {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+}

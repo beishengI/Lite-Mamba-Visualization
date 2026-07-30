@@ -3,11 +3,18 @@
     <header class="page-masthead">
       <div class="masthead-left">
         <div class="page-eyebrow">
-          <span class="eyebrow-no mono">§ 05</span>
+          <span class="eyebrow-no mono">05</span>
           <span class="eyebrow-sep">·</span>
           <span class="eyebrow-label">模型对比</span>
         </div>
-        <h1 class="page-title">主流模型多维度对比</h1>
+        <h1 class="page-title">
+          <KineticTitle
+            text="主流模型多维度对比"
+            :char-stagger="36"
+            :duration="600"
+            :start-delay="200"
+          />
+        </h1>
         <p class="page-deck">
           按指标轴自由组合散点图，叠加雷达图与原始数据表，全面评估各模型。
         </p>
@@ -16,7 +23,7 @@
 
     <div v-loading="store.loading" class="content-area">
       <section class="article-sections">
-        <article class="section">
+        <article v-reveal class="section">
           <header class="section-head">
             <span class="section-no mono">01</span>
             <div class="section-titles">
@@ -29,7 +36,7 @@
           </div>
         </article>
 
-        <article class="section">
+        <article v-reveal class="section">
           <header class="section-head">
             <span class="section-no mono">02</span>
             <div class="section-titles">
@@ -37,7 +44,12 @@
               <p class="section-desc">在任意两个指标维度上对比实验</p>
             </div>
             <div class="axis-selectors">
-              <el-select v-model="scatterX" size="small" style="width: 130px" @change="loadScatter">
+              <el-select
+                v-model="scatterX"
+                size="small"
+                style="width: 130px"
+                @change="loadScatter"
+              >
                 <el-option label="Dice Avg" value="dice_avg" />
                 <el-option label="HD95 Avg" value="hd95_avg" />
                 <el-option label="Params(M)" value="params_m" />
@@ -46,7 +58,12 @@
                 <el-option label="FPS" value="fps" />
               </el-select>
               <span class="axis-vs">vs</span>
-              <el-select v-model="scatterY" size="small" style="width: 130px" @change="loadScatter">
+              <el-select
+                v-model="scatterY"
+                size="small"
+                style="width: 130px"
+                @change="loadScatter"
+              >
                 <el-option label="Dice Avg" value="dice_avg" />
                 <el-option label="HD95 Avg" value="hd95_avg" />
                 <el-option label="Params(M)" value="params_m" />
@@ -57,7 +74,21 @@
             </div>
           </header>
           <div class="section-body">
+            <TiltCard
+              v-if="uiStore.enhanced"
+              :tilt-max="3"
+              :scale="1.005"
+              :glare="true"
+              class="chart-tilt"
+            >
+              <ScatterPlot
+                :data="scatterData"
+                :x-label="axisLabel(scatterX)"
+                :y-label="axisLabel(scatterY)"
+              />
+            </TiltCard>
             <ScatterPlot
+              v-else
               :data="scatterData"
               :x-label="axisLabel(scatterX)"
               :y-label="axisLabel(scatterY)"
@@ -65,7 +96,7 @@
           </div>
         </article>
 
-        <article class="section">
+        <article v-reveal class="section">
           <header class="section-head">
             <span class="section-no mono">03</span>
             <div class="section-titles">
@@ -78,7 +109,7 @@
           </div>
         </article>
 
-        <article class="section">
+        <article v-reveal class="section">
           <header class="section-head">
             <span class="section-no mono">04</span>
             <div class="section-titles">
@@ -87,7 +118,10 @@
             </div>
           </header>
           <div class="section-body">
-            <MetricsTable :experiments="store.selectedExperiments" :loading="store.loading" />
+            <MetricsTable
+              :experiments="store.selectedExperiments"
+              :loading="store.loading"
+            />
           </div>
         </article>
       </section>
@@ -98,14 +132,18 @@
 <script setup lang="ts">
 import { ref, watch, onMounted } from "vue";
 import { useExperimentStore } from "../stores/experiment";
+import { useUiStore } from "../stores/ui";
 import ExperimentSelector from "../components/common/ExperimentSelector.vue";
 import ScatterPlot from "../components/charts/ScatterPlot.vue";
 import RadarChart from "../components/charts/RadarChart.vue";
 import MetricsTable from "../components/charts/MetricsTable.vue";
+import TiltCard from "../components/primitives/TiltCard.vue";
+import KineticTitle from "../components/primitives/KineticTitle.vue";
 import { fetchScatterData, fetchRadarData } from "../api/experiments";
 import type { ScatterPoint, RadarData } from "../types";
 
 const store = useExperimentStore();
+const uiStore = useUiStore();
 
 const scatterX = ref("dice_avg");
 const scatterY = ref("params_m");
@@ -186,8 +224,13 @@ onMounted(async () => {
   margin-bottom: var(--sp-2);
 }
 
-.eyebrow-no { color: var(--accent); font-weight: 600; }
-.eyebrow-sep { color: var(--rule-strong); }
+.eyebrow-no {
+  color: var(--accent);
+  font-weight: 600;
+}
+.eyebrow-sep {
+  color: var(--rule-strong);
+}
 
 .page-title {
   font-family: var(--font-display);
@@ -241,7 +284,10 @@ onMounted(async () => {
   min-width: 32px;
 }
 
-.section-titles { flex: 1; min-width: 200px; }
+.section-titles {
+  flex: 1;
+  min-width: 200px;
+}
 
 .section-title {
   font-family: var(--font-display);
@@ -264,6 +310,23 @@ onMounted(async () => {
   padding: var(--sp-4) 0 0 calc(32px + var(--sp-4));
 }
 
+.chart-tilt {
+  display: flex;
+  flex-direction: column;
+}
+
+.chart-tilt :deep(.tilt-card) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.chart-tilt :deep(.tilt-content) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
 .axis-selectors {
   display: flex;
   align-items: center;
@@ -279,7 +342,11 @@ onMounted(async () => {
 }
 
 @media (max-width: 1024px) {
-  .section-body { padding-left: 0; }
-  .axis-selectors { margin-left: 0; }
+  .section-body {
+    padding-left: 0;
+  }
+  .axis-selectors {
+    margin-left: 0;
+  }
 }
 </style>

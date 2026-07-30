@@ -109,7 +109,8 @@ export function makeTooltipStyle() {
 // ===== 统一 legend 样式 =====
 export function makeLegendStyle() {
   return {
-    bottom: 0,
+    top: 4,
+    left: 'center',
     textStyle: {
       color: TOKENS.ink3,
       fontFamily: 'IBM Plex Sans, PingFang SC, sans-serif',
@@ -118,6 +119,36 @@ export function makeLegendStyle() {
     itemWidth: 12,
     itemHeight: 8,
     itemGap: 16,
+  }
+}
+
+/**
+ * 统一动画配置：让所有柱状图/折线图"优雅地长大"。
+ * - 入场 800ms cubic-out：自然减速
+ * - 更新 400ms cubic-in-out：切换数据时平滑
+ * - 整体抬升感：n 列错峰 30ms
+ */
+export function makeAnimationStyle() {
+  return {
+    animation: true,
+    animationDuration: 800,
+    animationEasing: 'cubicOut' as const,
+    animationDelay: (idx: number) => idx * 30,
+    animationDurationUpdate: 400,
+    animationEasingUpdate: 'cubicInOut' as const,
+    // hover 强调：聚焦当前系列，其他半透明
+    animationThreshold: 8000,
+  }
+}
+
+/** 柱状图标准 series 配置：增长动画 + hover 聚焦 */
+export function makeBarSeriesEmphasis(barWidth = 10) {
+  return {
+    barWidth,
+    emphasis: {
+      focus: 'series' as const,
+      itemStyle: { shadowBlur: 12, shadowColor: 'rgba(0, 133, 122, 0.18)' },
+    },
   }
 }
 

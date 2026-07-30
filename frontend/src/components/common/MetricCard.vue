@@ -10,7 +10,21 @@
     </header>
 
     <div class="metric-value mono" :style="{ color }">
-      {{ formattedValue }}
+      <template v-if="typeof value === 'number' && uiStore.enhanced">
+        <AnimatedNumber
+          :value="value"
+          :decimals="decimals"
+          :group="false"
+          :duration="1100"
+          :aria-label="`${kicker}: ${displayText}`"
+        />
+      </template>
+      <template v-else-if="typeof value === 'number'">
+        {{ displayText }}
+      </template>
+      <template v-else>
+        {{ value }}
+      </template>
       <span v-if="unit" class="metric-unit">{{ unit }}</span>
     </div>
 
@@ -20,45 +34,51 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed } from "vue";
+import AnimatedNumber from "../primitives/AnimatedNumber.vue";
+import { useUiStore } from "../../stores/ui";
+
+const uiStore = useUiStore();
 
 const props = defineProps<{
-  title: string
-  value: number | string
-  unit?: string
-  color?: string
-  icon?: string
-}>()
+  title: string;
+  value: number | string;
+  unit?: string;
+  color?: string;
+  icon?: string;
+  /** 小数位数，默认 4（与原 toFixed(4) 保持一致） */
+  decimals?: number;
+}>();
 
 // 把原 title "最佳 Dice — E016 Lite-Mamba" 拆成：
 // kicker（"最佳 Dice"）+ shortTitle（"E016 · Lite-Mamba"）
 const parts = computed(() => {
-  const t = props.title || ''
-  const dash = t.indexOf('—')
-  if (dash === -1) return { kicker: '指标', shortTitle: t, footNote: '' }
-  const kicker = t.slice(0, dash).trim()
-  const rest = t.slice(dash + 1).trim()
+  const t = props.title || "";
+  const dash = t.indexOf("—");
+  if (dash === -1) return { kicker: "指标", shortTitle: t, footNote: "" };
+  const kicker = t.slice(0, dash).trim();
+  const rest = t.slice(dash + 1).trim();
   // rest 形如 "E016 Lite-Mamba" — 把第一个空格替换为 "·"
-  const firstSpace = rest.indexOf(' ')
-  if (firstSpace === -1) return { kicker, shortTitle: rest, footNote: '' }
-  const id = rest.slice(0, firstSpace)
-  const name = rest.slice(firstSpace + 1)
-  return { kicker, shortTitle: id, footNote: name }
-})
+  const firstSpace = rest.indexOf(" ");
+  if (firstSpace === -1) return { kicker, shortTitle: rest, footNote: "" };
+  const id = rest.slice(0, firstSpace);
+  const name = rest.slice(firstSpace + 1);
+  return { kicker, shortTitle: id, footNote: name };
+});
 
-const kicker = computed(() => parts.value.kicker)
-const shortTitle = computed(() => parts.value.shortTitle)
-const footNote = computed(() => parts.value.footNote)
+const kicker = computed(() => parts.value.kicker);
+const shortTitle = computed(() => parts.value.shortTitle);
+const footNote = computed(() => parts.value.footNote);
 
-const formattedValue = computed(() => {
-  if (typeof props.value === 'number') {
-    return props.value.toLocaleString(undefined, {
-      maximumFractionDigits: 4,
-      minimumFractionDigits: 2,
-    })
+const decimals = computed(() => props.decimals ?? 4);
+
+/** 用于 a11y 的显示文本 */
+const displayText = computed(() => {
+  if (typeof props.value === "number") {
+    return props.value.toFixed(decimals.value);
   }
-  return props.value
-})
+  return String(props.value);
+});
 </script>
 
 <style scoped>
@@ -71,7 +91,9 @@ const formattedValue = computed(() => {
   flex-direction: column;
   gap: var(--sp-2);
   position: relative;
-  transition: border-color var(--t-fast), background var(--t-fast);
+  transition:
+    border-color var(--t-fast),
+    background var(--t-fast);
 }
 
 .metric-card:hover {
@@ -109,6 +131,9 @@ const formattedValue = computed(() => {
   color: var(--ink-1);
   letter-spacing: -0.01em;
   margin-top: var(--sp-1);
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
 }
 
 .metric-unit {

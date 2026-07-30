@@ -3,11 +3,18 @@
     <header class="page-masthead">
       <div class="masthead-left">
         <div class="page-eyebrow">
-          <span class="eyebrow-no mono">§ 04</span>
+          <span class="eyebrow-no mono">04</span>
           <span class="eyebrow-sep">·</span>
           <span class="eyebrow-label">消融实验</span>
         </div>
-        <h1 class="page-title">模块消融对比</h1>
+        <h1 class="page-title">
+          <KineticTitle
+            text="模块消融对比"
+            :char-stagger="38"
+            :duration="600"
+            :start-delay="200"
+          />
+        </h1>
         <p class="page-deck">
           E005–E010 逐步累积模块的 ΔDice / ΔHD95 / ΔParams / ΔFLOPs 瀑布图分析。
         </p>
@@ -16,7 +23,7 @@
 
     <div v-loading="loading" class="content-area">
       <section class="article-sections">
-        <article class="section">
+        <article v-reveal class="section">
           <header class="section-head">
             <span class="section-no mono">01</span>
             <div class="section-titles">
@@ -25,11 +32,20 @@
             </div>
           </header>
           <div class="section-body">
-            <AblationWaterfall :data="ablationData" />
+            <TiltCard
+              v-if="uiStore.enhanced"
+              :tilt-max="3"
+              :scale="1.005"
+              :glare="true"
+              class="chart-tilt"
+            >
+              <AblationWaterfall :data="ablationData" />
+            </TiltCard>
+            <AblationWaterfall v-else :data="ablationData" />
           </div>
         </article>
 
-        <article class="section">
+        <article v-reveal class="section">
           <header class="section-head">
             <span class="section-no mono">02</span>
             <div class="section-titles">
@@ -48,7 +64,7 @@
           </div>
         </article>
 
-        <article class="section">
+        <article v-reveal class="section">
           <header class="section-head">
             <span class="section-no mono">03</span>
             <div class="section-titles">
@@ -67,28 +83,80 @@
             >
               <el-table-column prop="step" label="实验" width="80" fixed />
               <el-table-column prop="label" label="模块配置" min-width="140" />
-              <el-table-column prop="dice_avg" label="Dice Avg" width="100" :formatter="fmt4" sortable />
-              <el-table-column prop="hd95_avg" label="HD95 Avg" width="100" :formatter="fmt2" sortable />
-              <el-table-column prop="delta_dice_avg" label="ΔDice" width="100" sortable>
+              <el-table-column
+                prop="dice_avg"
+                label="Dice Avg"
+                width="100"
+                :formatter="fmt4"
+                sortable
+              />
+              <el-table-column
+                prop="hd95_avg"
+                label="HD95 Avg"
+                width="100"
+                :formatter="fmt2"
+                sortable
+              />
+              <el-table-column
+                prop="delta_dice_avg"
+                label="ΔDice"
+                width="100"
+                sortable
+              >
                 <template #default="{ row }">
-                  <span :class="deltaClass(row.delta_dice_avg)">{{ fmtDeltaSign(row.delta_dice_avg) }}</span>
+                  <span :class="deltaClass(row.delta_dice_avg)">{{
+                    fmtDeltaSign(row.delta_dice_avg)
+                  }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="delta_hd95_avg" label="ΔHD95" width="100" sortable>
+              <el-table-column
+                prop="delta_hd95_avg"
+                label="ΔHD95"
+                width="100"
+                sortable
+              >
                 <template #default="{ row }">
-                  <span :class="deltaClass(row.delta_hd95_avg)">{{ fmtDeltaSign(row.delta_hd95_avg) }}</span>
+                  <span :class="deltaClass(row.delta_hd95_avg)">{{
+                    fmtDeltaSign(row.delta_hd95_avg)
+                  }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="cumulative_params" label="Params(M)" width="110" :formatter="fmt2" sortable />
-              <el-table-column prop="cumulative_flops" label="FLOPs(G)" width="110" :formatter="fmt2" sortable />
-              <el-table-column prop="delta_params" label="ΔParams(M)" width="110" sortable>
+              <el-table-column
+                prop="cumulative_params"
+                label="Params(M)"
+                width="110"
+                :formatter="fmt2"
+                sortable
+              />
+              <el-table-column
+                prop="cumulative_flops"
+                label="FLOPs(G)"
+                width="110"
+                :formatter="fmt2"
+                sortable
+              />
+              <el-table-column
+                prop="delta_params"
+                label="ΔParams(M)"
+                width="110"
+                sortable
+              >
                 <template #default="{ row }">
-                  <span :class="deltaClass(row.delta_params)">{{ fmtDeltaSign(row.delta_params) }}</span>
+                  <span :class="deltaClass(row.delta_params)">{{
+                    fmtDeltaSign(row.delta_params)
+                  }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="delta_flops" label="ΔFLOPs(G)" width="110" sortable>
+              <el-table-column
+                prop="delta_flops"
+                label="ΔFLOPs(G)"
+                width="110"
+                sortable
+              >
                 <template #default="{ row }">
-                  <span :class="deltaClass(row.delta_flops)">{{ fmtDeltaSign(row.delta_flops) }}</span>
+                  <span :class="deltaClass(row.delta_flops)">{{
+                    fmtDeltaSign(row.delta_flops)
+                  }}</span>
                 </template>
               </el-table-column>
             </el-table>
@@ -111,10 +179,21 @@ import {
 import { CanvasRenderer } from "echarts/renderers";
 import VChart from "vue-echarts";
 import AblationWaterfall from "../components/charts/AblationWaterfall.vue";
+import TiltCard from "../components/primitives/TiltCard.vue";
+import KineticTitle from "../components/primitives/KineticTitle.vue";
+import { useUiStore } from "../stores/ui";
 import { fetchAblationData } from "../api/experiments";
 import type { AblationResult } from "../types";
 
-use([BarChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
+const uiStore = useUiStore();
+
+use([
+  BarChart,
+  GridComponent,
+  TooltipComponent,
+  LegendComponent,
+  CanvasRenderer,
+]);
 
 const loading = ref(false);
 const ablationData = ref<AblationResult[]>([]);
@@ -245,8 +324,13 @@ function deltaClass(val: number): string {
   margin-bottom: var(--sp-2);
 }
 
-.eyebrow-no { color: var(--accent); font-weight: 600; }
-.eyebrow-sep { color: var(--rule-strong); }
+.eyebrow-no {
+  color: var(--accent);
+  font-weight: 600;
+}
+.eyebrow-sep {
+  color: var(--rule-strong);
+}
 
 .page-title {
   font-family: var(--font-display);
@@ -299,7 +383,10 @@ function deltaClass(val: number): string {
   min-width: 32px;
 }
 
-.section-titles { flex: 1; min-width: 0; }
+.section-titles {
+  flex: 1;
+  min-width: 0;
+}
 
 .section-title {
   font-family: var(--font-display);
@@ -322,6 +409,23 @@ function deltaClass(val: number): string {
   padding: var(--sp-4) 0 0 calc(32px + var(--sp-4));
 }
 
+.chart-tilt {
+  display: flex;
+  flex-direction: column;
+}
+
+.chart-tilt :deep(.tilt-card) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.chart-tilt :deep(.tilt-content) {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
 .impact-chart {
   width: 100%;
   height: 320px;
@@ -331,11 +435,21 @@ function deltaClass(val: number): string {
   padding: var(--sp-3);
 }
 
-.delta-up { color: var(--signal-pos); font-weight: 500; }
-.delta-down { color: var(--signal-neg); font-weight: 500; }
-.delta-zero { color: var(--ink-4); }
+.delta-up {
+  color: var(--signal-pos);
+  font-weight: 500;
+}
+.delta-down {
+  color: var(--signal-neg);
+  font-weight: 500;
+}
+.delta-zero {
+  color: var(--ink-4);
+}
 
 @media (max-width: 1024px) {
-  .section-body { padding-left: 0; }
+  .section-body {
+    padding-left: 0;
+  }
 }
 </style>

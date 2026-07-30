@@ -1,11 +1,29 @@
 <template>
   <div class="app-shell">
+    <!-- 系统平台进入动画（首次加载） -->
+    <BootSplash />
+
+    <!-- 路由切换顶部进度条（性能工具） -->
+    <TopProgressBar />
+
+    <!-- 颗粒覆盖层：给整页增加"印刷品"质感（编辑/临床美学的关键一环） -->
+    <GrainOverlay
+      v-if="uiStore.enhanced"
+      :intensity="0.1"
+      variant="fine"
+      :z-index="999"
+    />
+
     <!-- 顶部期刊式刊头 -->
     <header class="masthead">
       <div class="masthead-inner">
         <!-- 左：刊名 + 副标 -->
         <div class="masthead-brand">
-          <img src="./assets/logo.png" alt="湖北医药学院" class="masthead-logo" />
+          <img
+            src="./assets/logo.png"
+            alt="湖北医药学院"
+            class="masthead-logo"
+          />
           <div class="masthead-titles">
             <div class="masthead-kicker">
               <span class="kicker-org">湖北医药学院</span>
@@ -19,7 +37,7 @@
           </div>
         </div>
 
-        <!-- 右：刊号式元信息 -->
+        <!-- 右：刊号式元信息 + UI 增强开关 -->
         <div class="masthead-meta">
           <div class="meta-row">
             <span class="meta-label">版本</span>
@@ -29,10 +47,29 @@
             <span class="meta-label">数据集</span>
             <span class="meta-value mono">BraTS-2023-GLI</span>
           </div>
+          <div class="meta-row meta-toggle-row">
+            <span class="meta-label">UI 增强</span>
+            <button
+              class="ui-toggle"
+              :class="{ 'is-on': uiStore.enhanced }"
+              :aria-pressed="uiStore.enhanced"
+              :title="
+                uiStore.enhanced ? '点击关闭 UI 增强' : '点击开启 UI 增强'
+              "
+              @click="uiStore.toggle()"
+            >
+              <span class="ui-toggle-track">
+                <span class="ui-toggle-knob" />
+              </span>
+              <span class="ui-toggle-text mono">{{
+                uiStore.enhanced ? "ON" : "OFF"
+              }}</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      <!-- 导航：横向发丝分隔，纯文字 + 序号 -->
+      <!-- 导航：横向发丝分隔，纯文字 + 序号（磁吸效果） -->
       <nav class="masthead-nav">
         <div class="nav-inner">
           <router-link
@@ -40,7 +77,9 @@
             :key="item.path"
             :to="item.path"
             class="nav-item"
-            :class="{ active: route.path === item.path }"
+            :class="{ active: route.path.startsWith(item.path) }"
+            v-magnetic="{ strength: 0.18, range: 60, speed: 280 }"
+            v-prefetch
           >
             <span class="nav-no mono">{{ item.no }}</span>
             <span class="nav-label">{{ item.label }}</span>
@@ -51,8 +90,15 @@
 
     <!-- 主内容区 -->
     <main class="app-main">
-      <router-view v-slot="{ Component }">
-        <transition name="page" mode="out-in">
+      <!--
+        全局路由过渡（统一应用于全部 9 个路由页面）：
+        - 包裹在 <router-view> 外层 → 任何路由切换都走同一套过渡
+        - 不使用 mode="out-in" → 离场 + 入场完全并行（220ms 总耗时）
+        - 只用 opacity + transformY（GPU 合成层，无整页 paint）
+        - 任何 view 文件都不需要写自己的 <transition>
+      -->
+      <router-view v-slot="{ Component, route }">
+        <transition name="page" mode="default" :key="route.fullPath">
           <component :is="Component" />
         </transition>
       </router-view>
@@ -88,41 +134,47 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, onBeforeUnmount } from 'vue'
-import { useRoute } from 'vue-router'
-import { Top } from '@element-plus/icons-vue'
+import { ref, onMounted, onBeforeUnmount } from "vue";
+import { useRoute } from "vue-router";
+import { Top } from "@element-plus/icons-vue";
+import TopProgressBar from "./components/primitives/TopProgressBar.vue";
+import BootSplash from "./components/primitives/BootSplash.vue";
+import GrainOverlay from "./components/primitives/GrainOverlay.vue";
+import { useUiStore } from "./stores/ui";
 
-const route = useRoute()
+const uiStore = useUiStore();
+const route = useRoute();
 
 const navItems = [
-  { no: '01', path: '/dashboard',    label: '实验总览' },
-  { no: '02', path: '/viewer3d',     label: '影像查看器' },
-  { no: '03', path: '/sample-test',  label: '在线推理' },
-  { no: '04', path: '/ablation',     label: '消融实验' },
-  { no: '05', path: '/comparison',   label: '模型对比' },
-  { no: '06', path: '/distribution', label: '分布分析' },
-  { no: '07', path: '/inference',    label: '推理效率' },
-  { no: '08', path: '/export',       label: '导出' },
-]
+  { no: "01", path: "/dashboard", label: "实验总览" },
+  { no: "02", path: "/viewer3d", label: "影像查看器" },
+  { no: "03", path: "/sample-test", label: "在线推理" },
+  { no: "04", path: "/ablation", label: "消融实验" },
+  { no: "05", path: "/comparison", label: "模型对比" },
+  { no: "06", path: "/distribution", label: "分布分析" },
+  { no: "07", path: "/inference", label: "推理效率" },
+  { no: "08", path: "/export", label: "导出" },
+  { no: "09", path: "/showcase", label: "UI 实验室" },
+];
 
 // 返回顶部
-const showBackTop = ref(false)
+const showBackTop = ref(false);
 
 function onScroll() {
-  showBackTop.value = window.scrollY > 600
+  showBackTop.value = window.scrollY > 600;
 }
 
 function scrollToTop() {
-  window.scrollTo({ top: 0, behavior: 'smooth' })
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
 onMounted(() => {
-  window.addEventListener('scroll', onScroll, { passive: true })
-  onScroll()
-})
+  window.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+});
 onBeforeUnmount(() => {
-  window.removeEventListener('scroll', onScroll)
-})
+  window.removeEventListener("scroll", onScroll);
+});
 </script>
 
 <style scoped>
@@ -235,6 +287,78 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
+/* ---- UI 增强开关 ---- */
+.meta-toggle-row {
+  padding-top: var(--sp-2);
+  margin-top: 4px;
+  border-top: 1px solid var(--rule);
+  align-items: center;
+}
+
+.ui-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+  color: inherit;
+}
+
+.ui-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: var(--r-soft);
+}
+
+.ui-toggle-track {
+  position: relative;
+  width: 28px;
+  height: 14px;
+  background: var(--paper-deep);
+  border: 1px solid var(--rule-strong);
+  border-radius: 7px;
+  transition:
+    background var(--t-fast),
+    border-color var(--t-fast);
+}
+
+.ui-toggle.is-on .ui-toggle-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.ui-toggle-knob {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 10px;
+  height: 10px;
+  background: var(--surface);
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: transform var(--t-fast) cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ui-toggle.is-on .ui-toggle-knob {
+  transform: translateX(14px);
+}
+
+.ui-toggle-text {
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  letter-spacing: var(--ls-meta);
+  color: var(--ink-3);
+  min-width: 24px;
+  text-align: right;
+}
+
+.ui-toggle.is-on .ui-toggle-text {
+  color: var(--accent);
+}
+
 /* ============================================================
    导航条
    ============================================================ */
@@ -255,8 +379,9 @@ onBeforeUnmount(() => {
   display: none;
 }
 
+/* 导航项：磁吸效果由 v-magnetic 指令添加 transform */
 .nav-item {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: var(--sp-2);
   padding: var(--sp-3) var(--sp-4);
@@ -265,9 +390,12 @@ onBeforeUnmount(() => {
   font-weight: 500;
   color: var(--ink-3);
   text-decoration: none;
-  border-bottom: 2px solid transparent;
   white-space: nowrap;
-  transition: color var(--t-fast), border-color var(--t-fast), background var(--t-fast);
+  border-bottom: 2px solid transparent;
+  transition:
+    color var(--t-fast),
+    border-color var(--t-fast),
+    background var(--t-fast);
 }
 
 .nav-item:hover {
@@ -285,6 +413,7 @@ onBeforeUnmount(() => {
   color: var(--ink-5);
   font-weight: 400;
   letter-spacing: var(--ls-meta);
+  transition: color var(--t-fast);
 }
 
 .nav-item.active .nav-no {
@@ -303,20 +432,45 @@ onBeforeUnmount(() => {
   box-sizing: border-box;
 }
 
-/* 页面切换过渡 */
-.page-enter-active,
+/* 页面切换过渡（轻量级，丝滑无卡顿）
+   设计取舍：
+   - 不使用 filter: blur()（高斯模糊代价高，触发整页 paint）
+   - 不使用 scale()（避免额外的合成层）
+   - 不使用 mode="out-in"（离场 + 入场并行，总耗时 220ms）
+   - 只用 transform + opacity（GPU 合成层，仅 transform 不重绘）
+*/
+.page-enter-active {
+  transition:
+    opacity 220ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+
 .page-leave-active {
-  transition: opacity var(--t-med), transform var(--t-med);
+  transition:
+    opacity 160ms cubic-bezier(0.4, 0, 0.2, 1),
+    transform 160ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .page-enter-from {
   opacity: 0;
-  transform: translateY(4px);
+  transform: translateY(6px);
 }
 
 .page-leave-to {
   opacity: 0;
   transform: translateY(-4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active,
+  .page-leave-active {
+    transition: none;
+  }
+  .page-enter-from,
+  .page-leave-to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* ============================================================
@@ -337,7 +491,10 @@ onBeforeUnmount(() => {
   color: var(--ink-2);
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
-  transition: color var(--t-fast), border-color var(--t-fast), transform var(--t-fast);
+  transition:
+    color var(--t-fast),
+    border-color var(--t-fast),
+    transform var(--t-fast);
   z-index: 100;
 }
 
@@ -349,7 +506,9 @@ onBeforeUnmount(() => {
 
 .backtop-enter-active,
 .backtop-leave-active {
-  transition: opacity var(--t-fast), transform var(--t-fast);
+  transition:
+    opacity var(--t-fast),
+    transform var(--t-fast);
 }
 
 .backtop-enter-from,

@@ -28,6 +28,8 @@ import {
   makeAxisStyle,
   makeTooltipStyle,
   makeLegendStyle,
+  makeAnimationStyle,
+  makeBarSeriesEmphasis,
 } from "../../utils/chartTheme";
 
 use([
@@ -51,7 +53,7 @@ const chartOption = computed(() => {
   const series = regions.map((region) => ({
     name: region,
     type: "bar" as const,
-    barWidth: 10,
+    ...makeBarSeriesEmphasis(10),
     itemStyle: { color: REGION_COLORS[region], borderRadius: [2, 2, 0, 0] },
     data: props.experiments.map((exp) => {
       const key = `dice_${region.toLowerCase()}` as keyof typeof exp.metric;
@@ -60,6 +62,7 @@ const chartOption = computed(() => {
   }));
 
   return {
+    ...makeAnimationStyle(),
     tooltip: {
       trigger: "axis" as const,
       ...makeTooltipStyle(),
@@ -77,8 +80,8 @@ const chartOption = computed(() => {
     grid: {
       left: 50,
       right: 20,
-      top: 10,
-      bottom: 40,
+      top: 36,
+      bottom: 50,
     },
     xAxis: {
       type: "category" as const,
@@ -92,7 +95,10 @@ const chartOption = computed(() => {
     yAxis: {
       type: "value" as const,
       name: "Dice",
-      nameTextStyle: { color: "#7A7A7A", fontFamily: "IBM Plex Sans, PingFang SC, sans-serif" },
+      nameTextStyle: {
+        color: "#7A7A7A",
+        fontFamily: "IBM Plex Sans, PingFang SC, sans-serif",
+      },
       min: 0.6,
       max: 1,
       ...makeAxisStyle(),
@@ -112,12 +118,17 @@ const chartOption = computed(() => {
   border: 1px solid var(--rule);
   border-radius: var(--r-subtle);
   padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
   height: 100%;
-  min-height: 360px;
+  /* 留够：图表 360 + padding 24 = 384 + 底部预留 16 = 400 */
+  min-height: 400px;
+  box-sizing: border-box;
 }
 
 .chart-instance {
   width: 100%;
-  height: 360px;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 </style>

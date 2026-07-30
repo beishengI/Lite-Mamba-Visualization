@@ -1,11 +1,6 @@
 <template>
   <div class="waterfall-container">
-    <VChart
-      v-if="chartOption"
-      :option="chartOption"
-      autoresize
-      class="chart-instance"
-    />
+    <LazyChart v-if="chartOption" :option="chartOption" :height="400" />
     <el-empty v-else description="暂无消融数据" />
   </div>
 </template>
@@ -13,13 +8,10 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { use } from "echarts/core";
-import { BarChart } from "echarts/charts";
-import {
-  GridComponent,
-  TooltipComponent,
-} from "echarts/components";
+import { BarChart, LineChart } from "echarts/charts";
+import { GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
-import VChart from "vue-echarts";
+import LazyChart from "../primitives/LazyChart.vue";
 import type { AblationResult } from "../../types";
 import {
   TOKENS,

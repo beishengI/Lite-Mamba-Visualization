@@ -1,14 +1,21 @@
 <template>
   <div class="viewer3d">
     <!-- 期刊式页头 -->
-    <header class="page-masthead">
+    <header v-reveal class="page-masthead">
       <div class="masthead-left">
         <div class="page-eyebrow">
-          <span class="eyebrow-no mono">§ 07</span>
+          <span class="eyebrow-no mono">02</span>
           <span class="eyebrow-sep">·</span>
           <span class="eyebrow-label">病例查看</span>
         </div>
-        <h1 class="page-title">三维切片浏览</h1>
+        <h1 class="page-title">
+          <KineticTitle
+            text="三维切片浏览"
+            :char-stagger="40"
+            :duration="600"
+            :start-delay="200"
+          />
+        </h1>
         <p class="page-deck">
           左侧选择测试集病例，顶部切换实验，三视图滚轮浏览切片，
           底部调节预测叠加透明度与 MRI 模态。
@@ -17,7 +24,17 @@
       <div class="masthead-right">
         <div class="masthead-stat">
           <span class="stat-label">病例数</span>
-          <span class="stat-value mono">{{ cases.length }}</span>
+          <span class="stat-value mono">
+            <AnimatedNumber
+              v-if="uiStore.enhanced"
+              :value="cases.length"
+              :decimals="0"
+              :duration="900"
+              :group="false"
+              :aria-label="`病例数 ${cases.length}`"
+            />
+            <template v-else>{{ cases.length }}</template>
+          </span>
         </div>
       </div>
     </header>
@@ -39,7 +56,7 @@
       </aside>
 
       <!-- 右侧：查看器 -->
-      <main class="main-area">
+      <main v-reveal class="main-area">
         <!-- 顶部选择器行 -->
         <div class="toolbar">
           <div class="toolbar-group">
@@ -100,7 +117,9 @@
           <div class="toolbar-group">
             <span class="toolbar-label">显示</span>
             <el-radio-group v-model="displayMode" size="small">
-              <el-radio-button v-if="viewMode === 'single'" value="all">三视图</el-radio-button>
+              <el-radio-button v-if="viewMode === 'single'" value="all"
+                >三视图</el-radio-button
+              >
               <el-radio-button value="axial">横断</el-radio-button>
               <el-radio-button value="sagittal">矢状</el-radio-button>
               <el-radio-button value="coronal">冠状</el-radio-button>
@@ -115,7 +134,9 @@
           <span class="toolbar-sep"></span>
           <div class="toolbar-group current-case">
             <span class="toolbar-label">病例</span>
-            <span class="current-case-id mono">{{ selectedCase?.case_id ?? '—' }}</span>
+            <span class="current-case-id mono">{{
+              selectedCase?.case_id ?? "—"
+            }}</span>
           </div>
         </div>
 
@@ -259,133 +280,139 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
-import ThumbnailGrid from '../components/viewer/ThumbnailGrid.vue'
-import SliceViewer from '../components/viewer/SliceViewer.vue'
-import DiffSliceViewer from '../components/viewer/DiffSliceViewer.vue'
-import OverlayControl from '../components/viewer/OverlayControl.vue'
-import { fetchCases } from '../api/cases'
-import { fetchExperiments } from '../api/experiments'
-import { useViewerStore } from '../stores/viewer'
-import type { Case, ExperimentWithMetric } from '../types'
+import { ref, computed, onMounted, watch } from "vue";
+import ThumbnailGrid from "../components/viewer/ThumbnailGrid.vue";
+import SliceViewer from "../components/viewer/SliceViewer.vue";
+import DiffSliceViewer from "../components/viewer/DiffSliceViewer.vue";
+import OverlayControl from "../components/viewer/OverlayControl.vue";
+import { fetchCases } from "../api/cases";
+import { fetchExperiments } from "../api/experiments";
+import { useViewerStore } from "../stores/viewer";
+import { useUiStore } from "../stores/ui";
+import AnimatedNumber from "../components/primitives/AnimatedNumber.vue";
+import KineticTitle from "../components/primitives/KineticTitle.vue";
+import type { Case, ExperimentWithMetric } from "../types";
 
-const viewerStore = useViewerStore()
+const viewerStore = useViewerStore();
+const uiStore = useUiStore();
 
 // ---- 病例列表 ----
-const cases = ref<Case[]>([])
-const casesLoading = ref(false)
-const selectedCase = ref<Case | null>(null)
+const cases = ref<Case[]>([]);
+const casesLoading = ref(false);
+const selectedCase = ref<Case | null>(null);
 
 async function loadCases() {
-  casesLoading.value = true
+  casesLoading.value = true;
   try {
-    const res = await fetchCases('test', 1, 50)
-    cases.value = res.items
+    const res = await fetchCases("test", 1, 50);
+    cases.value = res.items;
     if (res.items.length > 0 && !selectedCase.value) {
-      selectedCase.value = res.items[0]
-      viewerStore.setCase(res.items[0])
+      selectedCase.value = res.items[0];
+      viewerStore.setCase(res.items[0]);
     }
   } finally {
-    casesLoading.value = false
+    casesLoading.value = false;
   }
 }
 
 function onSelectCase(c: Case) {
-  selectedCase.value = c
-  viewerStore.setCase(c)
-  sliceAxial.value = 64
-  sliceSagittal.value = 64
-  sliceCoronal.value = 64
+  selectedCase.value = c;
+  viewerStore.setCase(c);
+  sliceAxial.value = 64;
+  sliceSagittal.value = 64;
+  sliceCoronal.value = 64;
 }
 
 // ---- 实验选择 ----
-const experiments = ref<ExperimentWithMetric[]>([])
-const expLoading = ref(false)
-const selectedExpId = ref('')
-const selectedRightExpId = ref('')
+const experiments = ref<ExperimentWithMetric[]>([]);
+const expLoading = ref(false);
+const selectedExpId = ref("");
+const selectedRightExpId = ref("");
 
 async function loadExperiments() {
-  expLoading.value = true
+  expLoading.value = true;
   try {
-    experiments.value = await fetchExperiments()
+    experiments.value = await fetchExperiments();
     if (experiments.value.length > 0) {
-      selectedExpId.value = experiments.value[0].exp_id
+      selectedExpId.value = experiments.value[0].exp_id;
       // 默认右实验选第二个，便于直接对比
       if (experiments.value.length > 1) {
-        selectedRightExpId.value = experiments.value[1].exp_id
-        viewerStore.rightExpId = selectedRightExpId.value
+        selectedRightExpId.value = experiments.value[1].exp_id;
+        viewerStore.rightExpId = selectedRightExpId.value;
       }
     }
   } finally {
-    expLoading.value = false
+    expLoading.value = false;
   }
 }
 
 function onExpChange(expId: string) {
-  viewerStore.leftExpId = expId
+  viewerStore.leftExpId = expId;
   // 若右实验与左实验相同，自动切到下一个不同的实验
   if (selectedRightExpId.value === expId) {
-    const next = experiments.value.find((e) => e.exp_id !== expId)
+    const next = experiments.value.find((e) => e.exp_id !== expId);
     if (next) {
-      selectedRightExpId.value = next.exp_id
-      viewerStore.rightExpId = next.exp_id
+      selectedRightExpId.value = next.exp_id;
+      viewerStore.rightExpId = next.exp_id;
     }
   }
 }
 
 function onRightExpChange(expId: string) {
-  viewerStore.rightExpId = expId
+  viewerStore.rightExpId = expId;
 }
 
 // 实验标签（用于对比列头）
 const leftExpLabel = computed(() => {
-  const exp = experiments.value.find((e) => e.exp_id === selectedExpId.value)
-  return exp ? `${exp.exp_id} · ${exp.model_name}` : selectedExpId.value
-})
+  const exp = experiments.value.find((e) => e.exp_id === selectedExpId.value);
+  return exp ? `${exp.exp_id} · ${exp.model_name}` : selectedExpId.value;
+});
 const rightExpLabel = computed(() => {
-  const exp = experiments.value.find((e) => e.exp_id === selectedRightExpId.value)
-  return exp ? `${exp.exp_id} · ${exp.model_name}` : selectedRightExpId.value
-})
+  const exp = experiments.value.find(
+    (e) => e.exp_id === selectedRightExpId.value,
+  );
+  return exp ? `${exp.exp_id} · ${exp.model_name}` : selectedRightExpId.value;
+});
 
 // ---- 切片索引 ----
-const sliceAxial = ref(64)
-const sliceSagittal = ref(64)
-const sliceCoronal = ref(64)
+const sliceAxial = ref(64);
+const sliceSagittal = ref(64);
+const sliceCoronal = ref(64);
 
 // ---- 叠加控制 ----
-const overlayOpacity = ref(0.5)
-const showPrediction = ref(true)
-const selectedModality = ref('t1c')
+const overlayOpacity = ref(0.5);
+const showPrediction = ref(true);
+const selectedModality = ref("t1c");
 
 // ---- 显示模式 ----
-const viewMode = ref<'single' | 'compare'>('single')
-const displayMode = ref<'all' | 'axial' | 'sagittal' | 'coronal'>('all')
-const showDiff = ref(true)
+const viewMode = ref<"single" | "compare">("single");
+const displayMode = ref<"all" | "axial" | "sagittal" | "coronal">("all");
+const showDiff = ref(true);
 
 // 对比模式下当前激活平面的切片索引（左右同步）
 const currentSliceIndex = computed(() => {
-  if (displayMode.value === 'axial') return sliceAxial.value
-  if (displayMode.value === 'sagittal') return sliceSagittal.value
-  return sliceCoronal.value
-})
+  if (displayMode.value === "axial") return sliceAxial.value;
+  if (displayMode.value === "sagittal") return sliceSagittal.value;
+  return sliceCoronal.value;
+});
 
 function onCompareSliceChange(val: number) {
-  if (displayMode.value === 'axial') sliceAxial.value = val
-  else if (displayMode.value === 'sagittal') sliceSagittal.value = val
-  else sliceCoronal.value = val
+  if (displayMode.value === "axial") sliceAxial.value = val;
+  else if (displayMode.value === "sagittal") sliceSagittal.value = val;
+  else sliceCoronal.value = val;
 }
 
 // 切换到对比模式时，若 displayMode 仍是 'all'，自动切到 'axial'
 watch(viewMode, (v) => {
-  if (v === 'compare' && displayMode.value === 'all') {
-    displayMode.value = 'axial'
+  if (v === "compare" && displayMode.value === "all") {
+    displayMode.value = "axial";
   }
-})
+});
 
 onMounted(() => {
-  loadCases()
-  loadExperiments()
-})
+  loadCases();
+  loadExperiments();
+});
 </script>
 
 <style scoped>
@@ -418,8 +445,13 @@ onMounted(() => {
   margin-bottom: var(--sp-2);
 }
 
-.eyebrow-no { color: var(--accent); font-weight: 600; }
-.eyebrow-sep { color: var(--rule-strong); }
+.eyebrow-no {
+  color: var(--accent);
+  font-weight: 600;
+}
+.eyebrow-sep {
+  color: var(--rule-strong);
+}
 
 .page-title {
   font-family: var(--font-display);
