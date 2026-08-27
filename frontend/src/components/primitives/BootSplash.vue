@@ -120,7 +120,6 @@ onMounted(() => {
   window.addEventListener('keydown', onKey)
 
   // 检查是否在 1s 内已加载完（资源很快的情况）
-  let elapsed = 0
   const totalMs = phases.reduce((s, p) => s + p.ms, 0)
   const minMs = 1600 // 最低显示时长
 

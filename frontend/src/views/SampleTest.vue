@@ -248,6 +248,8 @@
               <el-option label="T2 FLAIR" value="t2f" />
               <el-option label="T2 加权" value="t2w" />
             </el-select>
+            <span class="control-sep"></span>
+            <el-checkbox v-model="show3d">肿瘤 3D</el-checkbox>
           </div>
         </header>
         <div class="section-body">
@@ -375,6 +377,26 @@
               ET
             </span>
           </aside>
+
+          <!-- 真 3D 肿瘤表面网格（与上方滑块双向联动） -->
+          <div v-if="show3d && predictionId" class="t3d-block">
+            <div class="t3d-head">
+              <span class="col-tag mono">3D</span>
+              <span class="t3d-head-text">
+                肿瘤表面网格 · 与上方切片滑块双向联动，拖拽彩色平面可裁剪
+              </span>
+            </div>
+            <div class="t3d-canvas-wrap">
+              <Tumor3DViewer
+                source="prediction"
+                :predictionId="predictionId"
+                :crosshair="meshCrosshair"
+                :modality="selectedModality"
+                @update:crosshair="onMeshCrosshairUpdate"
+                @meta="onMeshMeta"
+              />
+            </div>
+          </div>
         </div>
       </article>
 
@@ -461,6 +483,14 @@
                   </el-icon>
                   <span>{{ downloading.png ? "生成中..." : "下载 PNG" }}</span>
                 </button>
+                <button
+                  class="download-btn ai-btn"
+                  :disabled="!predictionId"
+                  @click="aiDialogVisible = true"
+                >
+                  <el-icon :size="14"><MagicStick /></el-icon>
+                  <span>AI 解读此切片</span>
+                </button>
               </div>
             </div>
 
@@ -489,17 +519,26 @@
         </div>
       </article>
     </section>
+
+    <!-- AI 切片解读对话框（Qwen3-VL） -->
+    <AiInterpretDialog
+      v-model="aiDialogVisible"
+      :prediction-id="predictionId"
+      :plane="snapshotPlane"
+      :index="currentSliceIndex(snapshotPlane)"
+      :modality="selectedModality"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount } from "vue";
 import {
-  Upload,
   Loading,
   Document,
   Close,
   RefreshRight,
+  MagicStick,
 } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import { use } from "echarts/core";
@@ -525,6 +564,9 @@ import AnimatedNumber from "../components/primitives/AnimatedNumber.vue";
 import KineticTitle from "../components/primitives/KineticTitle.vue";
 import LazyChart from "../components/primitives/LazyChart.vue";
 import UploadIllustration from "../components/illustrations/UploadIllustration.vue";
+import AiInterpretDialog from "../components/ai/AiInterpretDialog.vue";
+import Tumor3DViewer from "../components/viewer/Tumor3DViewer.vue";
+import type { Crosshair3, MeshHeader } from "../api/mesh";
 import { useUiStore } from "../stores/ui";
 
 const uiStore = useUiStore();
@@ -622,6 +664,30 @@ const totalSlicesCoronal = ref(1);
 const overlayOpacity = ref(0.5);
 const selectedModality = ref("t1c");
 
+// ---- 真 3D 肿瘤面板：三切片索引汇总为 crosshair，回写时复用 onSliceChange 触发画布重载 ----
+const show3d = ref(false);
+const meshSeededFor = ref("");
+const meshCrosshair = computed<Crosshair3>(() => ({
+  axial: sliceAxial.value,
+  coronal: sliceCoronal.value,
+  sagittal: sliceSagittal.value,
+}));
+
+function onMeshCrosshairUpdate(next: Crosshair3) {
+  if (next.axial !== sliceAxial.value) onSliceChange("axial", next.axial);
+  if (next.coronal !== sliceCoronal.value) onSliceChange("coronal", next.coronal);
+  if (next.sagittal !== sliceSagittal.value) onSliceChange("sagittal", next.sagittal);
+}
+
+function onMeshMeta(h: MeshHeader) {
+  // 每个预测结果首次加载时用后端提示的中点初始化，避免滑块落在空气层
+  if (!h.hints || meshSeededFor.value === predictionId.value) return;
+  onSliceChange("axial", h.hints.axial);
+  onSliceChange("coronal", h.hints.coronal);
+  onSliceChange("sagittal", h.hints.sagittal);
+  meshSeededFor.value = predictionId.value;
+}
+
 const sliceDataAxial = ref<{
   prediction: number[][];
   ground_truth: number[][];
@@ -645,6 +711,9 @@ const downloading = ref<{ nii: boolean; png: boolean; csv: boolean }>({
   csv: false,
 });
 const snapshotPlane = ref<"axial" | "sagittal" | "coronal">("axial");
+
+// ===== AI 解读 =====
+const aiDialogVisible = ref(false);
 
 // ===== 颜色映射（用设计令牌中的肿瘤区域色） =====
 const labelColors: Record<number, [number, number, number]> = {
@@ -1736,6 +1805,48 @@ onBeforeUnmount(() => {
   border-radius: var(--r-pill);
 }
 
+/* 真 3D 肿瘤面板 */
+.t3d-block {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.t3d-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+.col-tag {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: var(--ls-meta);
+}
+
+.t3d-head-text {
+  font-size: var(--fs-micro);
+  color: var(--ink-4);
+}
+
+.t3d-canvas-wrap {
+  position: relative;
+  height: min(520px, calc(100vh - 320px));
+  min-height: 360px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-subtle);
+  overflow: hidden;
+}
+
+.t3d-canvas-wrap :deep(.tumor3d-viewer) {
+  aspect-ratio: auto;
+  height: 100%;
+}
+
 /* 饼图 */
 .stats-chart-wrapper {
   max-width: 520px;
@@ -1828,6 +1939,18 @@ onBeforeUnmount(() => {
 
 .download-btn:hover:not(:disabled) {
   background: var(--accent-strong, var(--accent));
+}
+
+/* AI 解读按钮：软底描边变体，与主下载按钮区分 */
+.download-btn.ai-btn {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+.download-btn.ai-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .download-btn:disabled {

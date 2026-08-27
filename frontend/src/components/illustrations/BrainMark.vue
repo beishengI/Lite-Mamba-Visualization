@@ -72,9 +72,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-
-const props = withDefaults(
+withDefaults(
   defineProps<{
     size?: number
     /** 主题：mark（默认）/ point（中心点）/ tumor（带肿瘤高亮）*/
@@ -93,9 +91,6 @@ const props = withDefaults(
     alt: '脑肿瘤',
   }
 )
-
-// 不需要计算属性，仅保留 props
-const _ = computed(() => props.size)
 </script>
 
 <style scoped>

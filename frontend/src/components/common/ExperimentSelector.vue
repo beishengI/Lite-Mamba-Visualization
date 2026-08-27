@@ -47,6 +47,14 @@
       <div class="filter-toggles">
         <button
           class="toggle-btn"
+          :class="{ active: aiPanelOpen }"
+          @click="aiPanelOpen = !aiPanelOpen"
+        >
+          <el-icon :size="12"><MagicStick /></el-icon>
+          <span>AI 语义检索</span>
+        </button>
+        <button
+          class="toggle-btn"
           :class="{ active: store.showFavoritesOnly }"
           @click="store.setFavoritesOnly(!store.showFavoritesOnly)"
         >
@@ -64,6 +72,39 @@
           <el-icon :size="12"><RefreshLeft /></el-icon>
           <span>清筛选</span>
         </button>
+      </div>
+    </div>
+
+    <!-- AI 语义检索面板（BGE-M3） -->
+    <div v-if="aiPanelOpen" class="ai-search-panel">
+      <div class="ai-search-row">
+        <input
+          v-model="aiQuery"
+          class="ai-search-input"
+          placeholder="用自然语言描述想找的实验，如：参数最少且 Dice 最高的轻量模型..."
+          :disabled="aiSearching"
+          @keydown.enter="onAiSearch"
+        />
+        <button class="ai-search-btn" :disabled="aiSearching || !aiQuery.trim()" @click="onAiSearch">
+          <el-icon :size="13" :class="{ 'is-loading': aiSearching }"><Search /></el-icon>
+          <span>{{ aiSearching ? "检索中..." : "语义检索" }}</span>
+        </button>
+      </div>
+      <p v-if="aiError" class="ai-search-error">{{ aiError }}</p>
+      <div v-if="aiResults.length > 0" class="ai-result-list">
+        <button
+          v-for="item in aiResults"
+          :key="item.exp_id"
+          class="ai-result-chip"
+          :class="{ selected: store.selectedIds.includes(item.exp_id) }"
+          :title="item.summary"
+          @click="onAiResultClick(item.exp_id)"
+        >
+          <span class="mono chip-id">{{ item.exp_id }}</span>
+          <span class="chip-name">{{ item.model_name }}</span>
+          <span class="mono chip-score">{{ (item.score * 100).toFixed(1) }}%</span>
+        </button>
+        <span class="ai-result-hint">点击勾选对应实验</span>
       </div>
     </div>
 
@@ -145,9 +186,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { Search, Star, StarFilled, RefreshLeft, Check } from '@element-plus/icons-vue'
+import { computed, ref } from 'vue'
+import { Search, RefreshLeft, Check, MagicStick } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { useExperimentStore } from '../../stores/experiment'
+import { searchExperiments } from '../../api/ai'
+import type { ExperimentSearchItem } from '../../api/ai'
 import type { ExperimentWithMetric } from '../../types'
 
 const GROUP_LABELS: Record<string, string> = {
@@ -159,6 +203,40 @@ const GROUP_LABELS: Record<string, string> = {
 }
 
 const store = useExperimentStore()
+
+// ===== AI 语义检索（BGE-M3）=====
+const aiPanelOpen = ref(false)
+const aiQuery = ref('')
+const aiSearching = ref(false)
+const aiError = ref('')
+const aiResults = ref<ExperimentSearchItem[]>([])
+
+async function onAiSearch() {
+  const q = aiQuery.value.trim()
+  if (!q || aiSearching.value) return
+  aiSearching.value = true
+  aiError.value = ''
+  aiResults.value = []
+  try {
+    const res = await searchExperiments(q, 5)
+    aiResults.value = res.items
+    if (res.items.length === 0) aiError.value = '未检索到相关实验'
+  } catch (e: any) {
+    const detail = e?.response?.data?.detail || e?.message || '检索失败'
+    aiError.value = typeof detail === 'string' ? detail : JSON.stringify(detail)
+    ElMessage.error('AI 语义检索失败，请确认 BGE-M3 服务可用')
+  } finally {
+    aiSearching.value = false
+  }
+}
+
+function onAiResultClick(expId: string) {
+  if (!store.selectedIds.includes(expId)) {
+    store.selectedIds = [...store.selectedIds, expId]
+  } else {
+    store.selectedIds = store.selectedIds.filter((id) => id !== expId)
+  }
+}
 
 // 搜索框：输入时同步过滤下方列表
 function onSearchInput(value: string) {
@@ -545,6 +623,123 @@ function formatNum(v: number): string {
   font-size: var(--fs-micro);
   color: var(--ink-4);
   flex-shrink: 0;
+}
+
+/* AI 语义检索面板 */
+.ai-search-panel {
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--rule);
+  background: var(--accent-soft);
+}
+
+.ai-search-row {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.ai-search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-soft);
+  background: var(--surface);
+  font-family: var(--font-body);
+  font-size: var(--fs-meta);
+  color: var(--ink-2);
+  outline: none;
+  transition: border-color var(--t-fast);
+}
+
+.ai-search-input:focus {
+  border-color: var(--accent);
+}
+
+.ai-search-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-soft);
+  background: var(--accent);
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity var(--t-fast);
+  flex-shrink: 0;
+}
+
+.ai-search-btn:hover:not(:disabled) {
+  background: var(--accent-deep);
+}
+
+.ai-search-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ai-search-error {
+  margin: var(--sp-2) 0 0;
+  font-size: var(--fs-micro);
+  color: var(--signal-neg);
+}
+
+.ai-result-list {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-top: var(--sp-2);
+}
+
+.ai-result-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: all var(--t-fast);
+}
+
+.ai-result-chip:hover {
+  border-color: var(--accent);
+}
+
+.ai-result-chip.selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.ai-result-chip .chip-id {
+  font-weight: 600;
+  color: var(--accent-ink);
+}
+
+.ai-result-chip.selected .chip-id {
+  color: #ffffff;
+}
+
+.ai-result-chip .chip-score {
+  color: var(--ink-4);
+}
+
+.ai-result-chip.selected .chip-score {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.ai-result-hint {
+  font-size: var(--fs-micro);
+  color: var(--ink-4);
 }
 
 @media (max-width: 768px) {

@@ -1,8 +1,9 @@
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
-from app.api import experiments, metrics, cases, export_ as export_api, predict
+from app.api import experiments, metrics, cases, export_ as export_api, predict, ai
 from app.core.config import settings
 
 app = FastAPI(
@@ -20,12 +21,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# GZip 压缩（3D 网格等大二进制响应）
+app.add_middleware(GZipMiddleware, minimum_size=4096)
+
 # 注册路由
 app.include_router(experiments.router)
 app.include_router(metrics.router)
 app.include_router(cases.router)
 app.include_router(export_api.router)
 app.include_router(predict.router)
+app.include_router(ai.router)
 
 
 @app.get("/api/health")
@@ -34,4 +39,5 @@ async def health_check():
 
 
 if __name__ == "__main__":
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    # 注意：端口不能用 8000/8001，会与 Qwen3-VL / BGE-M3 隧道映射冲突
+    uvicorn.run("main:app", host="0.0.0.0", port=8200, reload=True)

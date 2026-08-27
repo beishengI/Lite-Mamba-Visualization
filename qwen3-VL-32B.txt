@@ -1,0 +1,53 @@
+第一步：在登录节点执行清理
+登录 HPC 集群。
+运行清理脚本：
+
+    cd /home/zhangdd/qwen3vl_project
+    bash reset_environment.sh
+     *(执行完后，旧任务会结束，回到登录节点提示符)*
+
+第二步：申请新 GPU 资源 (14天)
+创建外层 vscode 会话（保护整个流程）：
+
+    tmux new -s vscode
+申请 GPU 资源（注意时间设置为 14 天）：
+
+    # 注意：您提到的 --time=0 可能会导致作业极短结束，建议填满最大限额
+    srun --gres=gpu:1 --time=14-0:0:0 --pty bash
+等待：直到命令行提示符变成 gnodeXX（进入 GPU 节点）。
+第三步：在 GPU 节点自动启动服务
+直接运行自动化脚本：
+
+    cd /home/zhangdd/qwen3vl_project
+    bash auto_start_gpu_services.sh
+第四步：输入隧道密码（关键步骤）
+脚本运行完毕后，由于 SSH 隧道需要密码，您需要手动输入：
+
+8000 端口隧道：
+# 端口 8000
+tmux -L mygpu new-window -t gpu_session:1 -n "tunnel_8000"
+按下 Ctrl + a，松开，按下数字 1。
+看到密码提示后，输入密码并回车。
+*(如果光标不动，说明连接成功，请继续下一步)*
+8001 端口隧道：
+# 端口 8001
+tmux -L mygpu new-window -t gpu_session:2 -n "tunnel_8001"
+按下 Ctrl + a，松开，按下数字 2。
+看到密码提示后，输入密码并回车。
+第五步：验证并脱离
+回到服务窗口：按下 Ctrl + a，松开，按下数字 0。
+检查日志：
+
+    tail -f logs/llm_service.log
+     看到 Application startup complete 即表示成功。
+3. 脱离会话（让服务在后台跑）：
+* 按下 Ctrl + a，松开，按下 d (detach)。
+4. 脱离外层会话（回到登录节点）：
+* 按下 Ctrl + b，松开，按下 d (detach)。
+
+测试：
+C:\Users\86138>curl http://localhost:8000/health
+{"status":"ok","model":"Qwen3-VL-32B-Instruct","ready":true}
+C:\Users\86138>curl http://localhost:8001/health
+{"status":"ok","model":"BGE-M3 (Local)","ready":true,"path":"/home/zhangdd/qwen3vl_project/bge-m3","sentence_transformers_available":true}
+

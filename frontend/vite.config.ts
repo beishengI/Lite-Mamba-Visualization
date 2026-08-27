@@ -13,7 +13,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        // 后端运行在 8200（8000/8001 留给 AI 模型服务隧道）
+        target: 'http://localhost:8200',
         changeOrigin: true,
       },
     },
@@ -32,6 +33,7 @@ export default defineConfig({
           if (id.includes('element-plus') || id.includes('@element-plus')) return 'vendor-element'
           if (id.includes('vue') || id.includes('pinia') || id.includes('vue-router')) return 'vendor-vue'
           if (id.includes('axios')) return 'vendor-axios'
+          if (id.includes('three')) return 'vendor-three'
           return undefined
         },
         // 入口文件命名
@@ -57,6 +59,7 @@ export default defineConfig({
       'echarts',
       'vue-echarts',
       'axios',
+      'three',
     ],
   },
 })

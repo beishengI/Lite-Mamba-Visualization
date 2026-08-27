@@ -191,17 +191,19 @@ cd backend
 
 # 启动开发服务器（支持热重载）
 python main.py
-# 或：uvicorn main:app --reload --host 0.0.0.0 --port 8000
+# 或：uvicorn main:app --reload --host 0.0.0.0 --port 8200
 ```
 
 启动成功后，你会看到类似输出：
 
 ```
-INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+INFO:     Uvicorn running on http://0.0.0.0:8200 (Press CTRL+C to quit)
 INFO:     Started reloader, pid: xxxxx
 ```
 
-> 💡 后端 API 文档可访问：http://localhost:8000/docs
+> 💡 后端 API 文档可访问：http://localhost:8200/docs
+>
+> ⚠️ 后端端口固定为 **8200**：8000/8001 留给 Qwen3-VL / BGE-M3 模型服务的 SSH 隧道映射，不可占用。
 
 **保持此终端窗口打开**，新开一个终端继续下一步。
 
@@ -320,8 +322,8 @@ docker-compose up -d
 | 服务 | 地址 | 说明 |
 |------|------|------|
 | 前端页面 | http://localhost | Nginx 托管的前端应用 |
-| 后端 API | http://localhost:8000 | FastAPI 后端服务 |
-| API 文档 | http://localhost:8000/docs | Swagger 交互式文档 |
+| 后端 API | http://localhost:8200 | FastAPI 后端服务 |
+| API 文档 | http://localhost:8200/docs | Swagger 交互式文档 |
 
 ### 7.4 停止服务
 
@@ -413,8 +415,8 @@ npm install
 
 后端启动后，访问自动生成的 Swagger 文档：
 
-- **Swagger UI**：http://localhost:8000/docs
-- **ReDoc**：http://localhost:8000/redoc
+- **Swagger UI**：http://localhost:8200/docs
+- **ReDoc**：http://localhost:8200/redoc
 
 在文档页面中可以直接测试各个 API 接口。
 

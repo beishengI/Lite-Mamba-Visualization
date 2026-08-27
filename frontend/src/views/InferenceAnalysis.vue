@@ -1,4 +1,4 @@
-﻿﻿﻿﻿﻿
+﻿﻿﻿﻿﻿﻿﻿
 <template>
   <div class="inference" v-loading="loading">
     <header class="page-masthead">

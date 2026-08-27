@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 import numpy as np
-from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, HTTPException, Query, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.schemas.schemas import (
@@ -14,6 +14,7 @@ from app.schemas.schemas import (
     PredictionUploadResponse,
 )
 from app.services.inference_service import inference_service
+from app.services.mesh_service import build_mesh_payload
 from app.utils.nifti_reader import find_gt_for_case, find_mri_for_case, load_nifti_label, load_nifti_mri
 from app.utils.npy_reader import extract_slice, load_labelmap
 from app.services.nifti_service import _load_volume_cached
@@ -164,6 +165,32 @@ async def get_prediction_slice(
     )
 
 
+@router.get("/result/{prediction_id}/mesh")
+def get_prediction_mesh(
+    prediction_id: str,
+    downsample: int = Query(2, ge=1, le=4, description="网格降采样倍数，1 为全分辨率"),
+):
+    """获取推理结果的 3D 表面网格（自定义 LMESH 二进制载荷）"""
+    result_path = inference_service.get_result_path(prediction_id)
+    if not result_path:
+        raise HTTPException(status_code=404, detail=f"推理结果不存在或未完成: {prediction_id}")
+
+    volume_path = Path(result_path)
+    if not volume_path.exists():
+        raise HTTPException(status_code=404, detail=f"推理结果文件不存在: {result_path}")
+
+    try:
+        payload = build_mesh_payload(volume_path, downsample=downsample)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"网格生成失败: {e}")
+
+    return Response(
+        content=payload,
+        media_type="application/octet-stream",
+        headers={"X-Mesh-Prediction-Id": prediction_id},
+    )
+
+
 @router.get("/demo-cases")
 async def get_demo_cases(
     keyword: str | None = Query(None, description="按病例名搜索的关键字"),
@@ -281,14 +308,16 @@ async def download_prediction_stats(prediction_id: str):
     )
 
 
-@router.get("/result/{prediction_id}/download/snapshot")
-async def download_prediction_snapshot(
+def render_prediction_snapshot(
     prediction_id: str,
-    plane: str = Query("axial", description="切片平面: axial, sagittal, coronal"),
-    index: int | None = Query(None, ge=0, description="切片索引，默认中间切片"),
-    modality: str = Query("t1c", description="MRI 模态: t1n/t1c/t2f/t2w"),
-):
-    """下载单一切片的快照 PNG（含 MRI 底图 + 分割叠加）"""
+    plane: str = "axial",
+    index: int | None = None,
+    modality: str = "t1c",
+) -> tuple[io.BytesIO, int]:
+    """渲染单切片快照 PNG（MRI 底图 + 分割叠加），返回 (PNG 字节流, 实际切片索引)
+
+    供下载端点与 AI 切片解读端点共用。
+    """
     volume = _load_prediction_volume(prediction_id)
 
     if plane not in ("axial", "sagittal", "coronal"):
@@ -383,6 +412,18 @@ async def download_prediction_snapshot(
     out = io.BytesIO()
     img.save(out, format="PNG", optimize=True)
     out.seek(0)
+    return out, index
+
+
+@router.get("/result/{prediction_id}/download/snapshot")
+async def download_prediction_snapshot(
+    prediction_id: str,
+    plane: str = Query("axial", description="切片平面: axial, sagittal, coronal"),
+    index: int | None = Query(None, ge=0, description="切片索引，默认中间切片"),
+    modality: str = Query("t1c", description="MRI 模态: t1n/t1c/t2f/t2w"),
+):
+    """下载单一切片的快照 PNG（含 MRI 底图 + 分割叠加）"""
+    out, index = render_prediction_snapshot(prediction_id, plane, index, modality)
 
     fn = f"prediction_{prediction_id}_{plane}_{index}.png"
     return StreamingResponse(

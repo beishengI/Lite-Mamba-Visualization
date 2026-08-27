@@ -8,7 +8,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { use } from "echarts/core";
-import { BarChart, LineChart } from "echarts/charts";
+import { BarChart } from "echarts/charts";
 import { GridComponent, TooltipComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 import LazyChart from "../primitives/LazyChart.vue";

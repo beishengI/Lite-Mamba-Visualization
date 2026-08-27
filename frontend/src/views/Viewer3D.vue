@@ -125,6 +125,10 @@
               <el-radio-button value="coronal">冠状</el-radio-button>
             </el-radio-group>
           </div>
+          <span v-if="viewMode === 'single'" class="toolbar-sep"></span>
+          <div v-if="viewMode === 'single'" class="toolbar-group">
+            <el-checkbox v-model="show3d">肿瘤 3D</el-checkbox>
+          </div>
           <template v-if="viewMode === 'compare'">
             <span class="toolbar-sep"></span>
             <div class="toolbar-group">
@@ -169,53 +173,85 @@
         </div>
 
         <!-- 切片查看器网格 -->
-        <!-- 单实验模式：保留原 3 视图布局 -->
+        <!-- 单实验模式：原 3 视图布局（可选右侧 3D 肿瘤面板） -->
         <div
           v-if="viewMode === 'single'"
-          class="viewer-grid"
-          :class="{ single: displayMode !== 'all' }"
+          class="single-workspace"
+          :class="{ 'with-3d': show3d }"
         >
-          <SliceViewer
-            v-if="displayMode === 'all' || displayMode === 'axial'"
-            :caseId="selectedCase?.case_id ?? ''"
-            :expId="selectedExpId"
-            plane="axial"
-            :sliceIndex="sliceAxial"
-            :opacity="overlayOpacity"
-            :showPrediction="showPrediction"
-            :modality="selectedModality"
-            @update:sliceIndex="sliceAxial = $event"
-            :class="{ focused: displayMode === 'axial' }"
-          />
-          <SliceViewer
-            v-if="displayMode === 'all' || displayMode === 'sagittal'"
-            :caseId="selectedCase?.case_id ?? ''"
-            :expId="selectedExpId"
-            plane="sagittal"
-            :sliceIndex="sliceSagittal"
-            :opacity="overlayOpacity"
-            :showPrediction="showPrediction"
-            :modality="selectedModality"
-            @update:sliceIndex="sliceSagittal = $event"
-            :class="{ focused: displayMode === 'sagittal' }"
-          />
-          <SliceViewer
-            v-if="displayMode === 'all' || displayMode === 'coronal'"
-            :caseId="selectedCase?.case_id ?? ''"
-            :expId="selectedExpId"
-            plane="coronal"
-            :sliceIndex="sliceCoronal"
-            :opacity="overlayOpacity"
-            :showPrediction="showPrediction"
-            :modality="selectedModality"
-            @update:sliceIndex="sliceCoronal = $event"
-            :class="{ focused: displayMode === 'coronal' }"
-          />
+          <div class="viewer-grid" :class="{ single: displayMode !== 'all' }">
+            <SliceViewer
+              v-if="displayMode === 'all' || displayMode === 'axial'"
+              :caseId="selectedCase?.case_id ?? ''"
+              :expId="selectedExpId"
+              plane="axial"
+              :sliceIndex="sliceAxial"
+              :opacity="overlayOpacity"
+              :showPrediction="showPrediction"
+              :modality="selectedModality"
+              @update:sliceIndex="sliceAxial = $event"
+              :class="{ focused: displayMode === 'axial' }"
+            />
+            <SliceViewer
+              v-if="displayMode === 'all' || displayMode === 'sagittal'"
+              :caseId="selectedCase?.case_id ?? ''"
+              :expId="selectedExpId"
+              plane="sagittal"
+              :sliceIndex="sliceSagittal"
+              :opacity="overlayOpacity"
+              :showPrediction="showPrediction"
+              :modality="selectedModality"
+              @update:sliceIndex="sliceSagittal = $event"
+              :class="{ focused: displayMode === 'sagittal' }"
+            />
+            <SliceViewer
+              v-if="displayMode === 'all' || displayMode === 'coronal'"
+              :caseId="selectedCase?.case_id ?? ''"
+              :expId="selectedExpId"
+              plane="coronal"
+              :sliceIndex="sliceCoronal"
+              :opacity="overlayOpacity"
+              :showPrediction="showPrediction"
+              :modality="selectedModality"
+              @update:sliceIndex="sliceCoronal = $event"
+              :class="{ focused: displayMode === 'coronal' }"
+            />
+          </div>
+
+          <!-- 真 3D 肿瘤表面网格面板 -->
+          <aside v-if="show3d" class="panel3d">
+            <div class="col-header">
+              <span class="col-tag mono">3D</span>
+              <span class="col-label">肿瘤表面 · 与滑块联动</span>
+            </div>
+            <div class="panel3d-body">
+              <Tumor3DViewer
+                source="case"
+                :caseId="selectedCase?.case_id ?? ''"
+                :expId="selectedExpId"
+                :crosshair="meshCrosshair"
+                :modality="selectedModality"
+                @update:crosshair="onMeshCrosshairUpdate"
+                @meta="onMeshMeta"
+              />
+            </div>
+          </aside>
         </div>
 
         <!-- 双实验对比模式：左 | 右 (| 差异) -->
         <div
-          v-else
+          v-if="viewMode === 'compare'"
+          class="compare-toolbar"
+        >
+          <button class="ai-interpret-btn" @click="onCompareAiInterpret">
+            <el-icon :size="13"><MagicStick /></el-icon>
+            <span>AI 解读当前切片</span>
+          </button>
+          <span class="compare-toolbar-hint">截取左侧视图当前画面，由 Qwen3-VL 解读</span>
+          <el-checkbox v-model="show3d" class="compare-3d-toggle">肿瘤 3D 对比</el-checkbox>
+        </div>
+        <div
+          v-if="viewMode === 'compare'"
           class="viewer-grid compare-grid"
           :class="{ 'with-diff': showDiff }"
         >
@@ -225,9 +261,10 @@
               <span class="col-label">{{ leftExpLabel }}</span>
             </div>
             <SliceViewer
+              ref="compareLeftViewer"
               :caseId="selectedCase?.case_id ?? ''"
               :expId="selectedExpId"
-              :plane="displayMode"
+              :plane="comparePlane"
               :sliceIndex="currentSliceIndex"
               :opacity="overlayOpacity"
               :showPrediction="showPrediction"
@@ -243,7 +280,7 @@
             <SliceViewer
               :caseId="selectedCase?.case_id ?? ''"
               :expId="selectedRightExpId"
-              :plane="displayMode"
+              :plane="comparePlane"
               :sliceIndex="currentSliceIndex"
               :opacity="overlayOpacity"
               :showPrediction="showPrediction"
@@ -260,11 +297,49 @@
               :caseId="selectedCase?.case_id ?? ''"
               :leftExpId="selectedExpId"
               :rightExpId="selectedRightExpId"
-              :plane="displayMode"
+              :plane="comparePlane"
               :sliceIndex="currentSliceIndex"
               :modality="selectedModality"
               @update:sliceIndex="onCompareSliceChange"
             />
+          </div>
+        </div>
+
+        <!-- 双实验 3D 对比：两块面板共享同一 crosshair，切换切片实时同步 -->
+        <div v-if="viewMode === 'compare' && show3d" class="compare-3d-row">
+          <div class="compare-col">
+            <div class="col-header">
+              <span class="col-tag mono">L·3D</span>
+              <span class="col-label">{{ leftExpLabel }}</span>
+            </div>
+            <div class="panel3d-body">
+              <Tumor3DViewer
+                source="case"
+                :caseId="selectedCase?.case_id ?? ''"
+                :expId="selectedExpId"
+                :crosshair="meshCrosshair"
+                :modality="selectedModality"
+                @update:crosshair="onMeshCrosshairUpdate"
+                @meta="onMeshMeta"
+              />
+            </div>
+          </div>
+          <div class="compare-col">
+            <div class="col-header">
+              <span class="col-tag mono">R·3D</span>
+              <span class="col-label">{{ rightExpLabel }}</span>
+            </div>
+            <div class="panel3d-body">
+              <Tumor3DViewer
+                source="case"
+                :caseId="selectedCase?.case_id ?? ''"
+                :expId="selectedRightExpId"
+                :crosshair="meshCrosshair"
+                :modality="selectedModality"
+                @update:crosshair="onMeshCrosshairUpdate"
+                @meta="onMeshMeta"
+              />
+            </div>
           </div>
         </div>
 
@@ -276,6 +351,13 @@
         />
       </main>
     </div>
+
+    <!-- AI 切片解读对话框（对比视图截图模式） -->
+    <AiInterpretDialog
+      v-model="aiDialogVisible"
+      :image-data-url="aiImageDataUrl"
+      :context-label="aiContextLabel"
+    />
   </div>
 </template>
 
@@ -285,12 +367,17 @@ import ThumbnailGrid from "../components/viewer/ThumbnailGrid.vue";
 import SliceViewer from "../components/viewer/SliceViewer.vue";
 import DiffSliceViewer from "../components/viewer/DiffSliceViewer.vue";
 import OverlayControl from "../components/viewer/OverlayControl.vue";
+import Tumor3DViewer from "../components/viewer/Tumor3DViewer.vue";
 import { fetchCases } from "../api/cases";
 import { fetchExperiments } from "../api/experiments";
+import type { Crosshair3, MeshHeader } from "../api/mesh";
 import { useViewerStore } from "../stores/viewer";
 import { useUiStore } from "../stores/ui";
 import AnimatedNumber from "../components/primitives/AnimatedNumber.vue";
 import KineticTitle from "../components/primitives/KineticTitle.vue";
+import AiInterpretDialog from "../components/ai/AiInterpretDialog.vue";
+import { MagicStick } from "@element-plus/icons-vue";
+import { ElMessage } from "element-plus";
 import type { Case, ExperimentWithMetric } from "../types";
 
 const viewerStore = useViewerStore();
@@ -321,6 +408,8 @@ function onSelectCase(c: Case) {
   sliceAxial.value = 64;
   sliceSagittal.value = 64;
   sliceCoronal.value = 64;
+  // 新病例由 SliceViewer 自动居中 + 3D meta 提示重新播种
+  meshSeeded.value = false;
 }
 
 // ---- 实验选择 ----
@@ -379,6 +468,37 @@ const sliceAxial = ref(64);
 const sliceSagittal = ref(64);
 const sliceCoronal = ref(64);
 
+// ---- 真 3D 肿瘤面板 ----
+// 三个切片索引向上汇总为体素坐标 crosshair 传给 3D；拖拽 3D 手柄时回写各自 ref
+const show3d = ref(false);
+const meshSeeded = ref(false);
+const meshCrosshair = computed<Crosshair3>(() => ({
+  axial: sliceAxial.value,
+  coronal: sliceCoronal.value,
+  sagittal: sliceSagittal.value,
+}));
+
+function onMeshCrosshairUpdate(next: Crosshair3) {
+  sliceAxial.value = next.axial;
+  sliceCoronal.value = next.coronal;
+  sliceSagittal.value = next.sagittal;
+}
+
+function onMeshMeta(h: MeshHeader) {
+  const clamp = (v: number, max: number) => Math.min(Math.max(0, v), Math.max(0, max - 1));
+  if (!meshSeeded.value && h.hints) {
+    // 首次加载用后端提示的中点初始化，避免落在空气层
+    sliceAxial.value = h.hints.axial;
+    sliceCoronal.value = h.hints.coronal;
+    sliceSagittal.value = h.hints.sagittal;
+    meshSeeded.value = true;
+    return;
+  }
+  sliceAxial.value = clamp(sliceAxial.value, h.dims[0]);
+  sliceCoronal.value = clamp(sliceCoronal.value, h.dims[1]);
+  sliceSagittal.value = clamp(sliceSagittal.value, h.dims[2]);
+}
+
 // ---- 叠加控制 ----
 const overlayOpacity = ref(0.5);
 const showPrediction = ref(true);
@@ -387,6 +507,27 @@ const selectedModality = ref("t1c");
 // ---- 显示模式 ----
 const viewMode = ref<"single" | "compare">("single");
 const displayMode = ref<"all" | "axial" | "sagittal" | "coronal">("all");
+// 对比视图实际使用的平面（displayMode 为 all 时回退到 axial）
+const comparePlane = computed<"axial" | "sagittal" | "coronal">(() =>
+  displayMode.value === "all" ? "axial" : displayMode.value
+);
+
+// ===== 对比视图 AI 解读 =====
+const compareLeftViewer = ref<InstanceType<typeof SliceViewer> | null>(null);
+const aiDialogVisible = ref(false);
+const aiImageDataUrl = ref("");
+const aiContextLabel = ref("");
+
+function onCompareAiInterpret() {
+  const snap = compareLeftViewer.value?.getSnapshot();
+  if (!snap) {
+    ElMessage.warning("切片尚未加载，无法解读");
+    return;
+  }
+  aiImageDataUrl.value = snap;
+  aiContextLabel.value = `对比视图 L（${leftExpLabel.value}）· ${comparePlane.value} · ${selectedModality.value}`;
+  aiDialogVisible.value = true;
+}
 const showDiff = ref(true);
 
 // 对比模式下当前激活平面的切片索引（左右同步）
@@ -653,6 +794,62 @@ onMounted(() => {
   line-height: 1;
 }
 
+/* 单实验工作区：左侧切片网格（+ 可选右侧 3D 面板） */
+.single-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-3);
+  min-height: 0;
+}
+
+.single-workspace.with-3d {
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+}
+
+.single-workspace > .viewer-grid {
+  min-height: 0;
+}
+
+.panel3d {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.panel3d-body {
+  position: relative;
+  min-height: 0;
+}
+
+.panel3d-body :deep(.tumor3d-viewer) {
+  aspect-ratio: auto;
+  height: 100%;
+}
+
+/* 双实验 3D 对比行：两块等宽面板 */
+.compare-3d-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+
+.compare-3d-row .compare-col {
+  min-width: 0;
+}
+
+.compare-3d-row .panel3d-body {
+  height: clamp(300px, 40vh, 460px);
+}
+
+/* AI 解读工具栏里的 3D 开关靠右 */
+.compare-toolbar .compare-3d-toggle {
+  margin-left: auto;
+}
+
 /* 查看器网格 */
 .viewer-grid {
   flex: 1;
@@ -669,6 +866,40 @@ onMounted(() => {
 .viewer-grid :deep(.focused) {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* 对比模式 AI 解读工具栏 */
+.compare-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-bottom: var(--sp-2);
+}
+
+.ai-interpret-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-soft);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--t-fast);
+}
+
+.ai-interpret-btn:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.compare-toolbar-hint {
+  font-size: var(--fs-micro);
+  color: var(--ink-4);
 }
 
 /* 双实验对比模式 */
@@ -738,6 +969,9 @@ onMounted(() => {
     min-height: 0;
   }
   .viewer-grid {
+    grid-template-columns: 1fr;
+  }
+  .single-workspace.with-3d {
     grid-template-columns: 1fr;
   }
   .viewer-grid.compare-grid,

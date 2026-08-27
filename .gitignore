@@ -22,6 +22,17 @@ data/__pycache__/
 data/prediction_results/
 data/prediction_results_*/
 data/*/predictions/
+data/temp_predictions/
+data/mesh_cache/
+
+# =============================================================================
+# 本地敏感信息与工具目录（不入仓库）
+# =============================================================================
+backend/.env
+.zcode/
+Agent/API_KEY.md
+Agent/test.jpg
+Agent/qwen3-VL-32B.txt
 
 # =============================================================================
 # 实验数据目录（仅保留实验配置，排除模型 checkpoint 和输出）

@@ -11,7 +11,7 @@
 //
 // 限制：仅匹配 /xxx 形式的内部路径。
 
-import type { Directive, DirectiveBinding } from 'vue'
+import type { Directive } from 'vue'
 
 const prefetched = new Set<string>()
 

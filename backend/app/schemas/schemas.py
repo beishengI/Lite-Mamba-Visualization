@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Union
 
 from pydantic import BaseModel
 
@@ -174,3 +174,67 @@ class PredictionSliceResponse(BaseModel):
     prediction: list  # 2D list
     ground_truth: list  # 2D list (如果有对应GT)
     mri: list = []  # 2D list (MRI 底图，归一化后 0-255)
+
+
+# ===== AI 网关（Qwen3-VL / BGE-M3 代理）=====
+class AiChatMessage(BaseModel):
+    role: str  # system / user / assistant
+    content: Union[str, list]  # 文本或多模态内容列表
+
+
+class AiChatRequest(BaseModel):
+    messages: list[AiChatMessage]
+    temperature: float = 0.7
+    max_tokens: int = 1024
+
+
+class AiChatResponse(BaseModel):
+    content: str
+    usage: Optional[dict] = None
+
+
+class AiEmbedRequest(BaseModel):
+    input: Union[str, list[str]]
+
+
+class AiEmbedResponse(BaseModel):
+    data: list
+    model: str
+    usage: Optional[dict] = None
+
+
+class InterpretSliceRequest(BaseModel):
+    prediction_id: str
+    plane: str = "axial"  # axial / sagittal / coronal
+    index: Optional[int] = None  # 默认中间切片
+    modality: str = "t1c"  # MRI 模态: t1n/t1c/t2f/t2w
+    question: Optional[str] = None  # 自定义提问，默认用内置解读提示词
+
+
+class InterpretSliceResponse(BaseModel):
+    prediction_id: str
+    plane: str
+    index: int
+    content: str
+    usage: Optional[dict] = None
+
+
+class ExperimentSearchRequest(BaseModel):
+    query: str
+    top_k: int = 5
+
+
+class ExperimentSearchItem(BaseModel):
+    exp_id: str
+    model_name: str
+    exp_group: str
+    score: float
+    summary: str
+    dice_avg: Optional[float] = None
+    hd95_avg: Optional[float] = None
+    params_m: Optional[float] = None
+
+
+class ExperimentSearchResponse(BaseModel):
+    query: str
+    items: list[ExperimentSearchItem]

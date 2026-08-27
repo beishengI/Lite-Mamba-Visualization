@@ -9,6 +9,7 @@ from uuid import uuid4
 import numpy as np
 
 from app.core.config import settings
+from app.utils.mesh_builder import ensure_label_volume
 from app.utils.nifti_reader import load_nifti_label
 
 
@@ -72,8 +73,8 @@ class InferenceService:
         # 随机选择一个预计算文件
         selected_nii = random.choice(nii_files)
 
-        # 加载标签图
-        labelmap = load_nifti_label(selected_nii)
+        # 加载标签图（多通道输出归一化为 3D 0-3 标签，保证切片/统计/网格三条链路一致）
+        labelmap = ensure_label_volume(load_nifti_label(selected_nii))
 
         self.predictions[prediction_id]["progress"] = 0.7
         self.predictions[prediction_id]["message"] = "计算分割统计信息..."

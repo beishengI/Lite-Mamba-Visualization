@@ -107,6 +107,14 @@ function labelColor(label: number): [number, number, number] {
   return labelColors[label] ?? [255, 255, 255]
 }
 
+// 供父组件截取当前画布快照（用于 AI 解读等场景）
+function getSnapshot(): string | null {
+  if (!canvasRef.value || !sliceData.value) return null
+  return canvasRef.value.toDataURL('image/png')
+}
+
+defineExpose({ getSnapshot })
+
 function loadSlice(debounce = true) {
   if (!props.caseId || !props.expId) return
   if (debounceTimer) clearTimeout(debounceTimer)
@@ -128,8 +136,7 @@ function loadSlice(debounce = true) {
       preloadAdjacentSlices(props.sliceIndex)
       return
     }
-    // 仅在首次加载（无数据）时显示 loading 浮层，避免滚动切换时 canvas 闪白
-    const isFirstLoad = !sliceData.value
+    // 加载时显示 loading 浮层
     loading.value = true
     error.value = ''
     // 分配新请求序号，过期请求将被丢弃

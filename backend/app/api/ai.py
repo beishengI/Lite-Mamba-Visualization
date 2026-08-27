@@ -1,0 +1,213 @@
+"""AI 网关 API 端点
+
+代理 Qwen3-VL-32B（Chat）与 BGE-M3（Embeddings）模型服务，
+并提供基于推理结果切片的"AI 解读"与实验记录语义检索能力。
+"""
+
+import base64
+import hashlib
+
+import numpy as np
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.orm import Session
+
+from app.api.predict import render_prediction_snapshot
+from app.core.database import get_db
+from app.schemas.schemas import (
+    AiChatRequest,
+    AiChatResponse,
+    AiEmbedRequest,
+    AiEmbedResponse,
+    ExperimentSearchItem,
+    ExperimentSearchRequest,
+    ExperimentSearchResponse,
+    ExperimentWithMetric,
+    InterpretSliceRequest,
+    InterpretSliceResponse,
+)
+from app.services import experiment_service
+from app.services.ai_service import AiUpstreamError, ai_service
+
+router = APIRouter(prefix="/api/ai", tags=["ai"])
+
+# 切片解读系统提示词（BraTS 分割标签语义）
+_INTERPRET_SYSTEM_PROMPT = (
+    "你是一名神经影像分析助手，正在协助查看脑肿瘤分割实验结果。"
+    "图片为脑部 MRI 切片，上面叠加了模型预测的分割结果，颜色含义如下："
+    "红色 = 坏死/非增强肿瘤核心 (NCR/NET)，绿色 = 瘤周水肿 (Edema)，"
+    "蓝色 = 增强肿瘤 (Enhancing Tumor)。"
+    "请用中文给出专业但易懂的解读：描述影像所见、各分割区域的分布特征，"
+    "并对分割结果的合理性给出简要评估。回答控制在 300 字以内。"
+)
+
+_DEFAULT_QUESTION = "请解读这张脑肿瘤 MRI 切片及其分割叠加结果。"
+
+
+@router.get("/health")
+async def ai_health():
+    """聚合查询两个模型服务的健康状态"""
+    return await ai_service.health()
+
+
+@router.post("/chat", response_model=AiChatResponse)
+async def ai_chat(req: AiChatRequest):
+    """通用对话代理（OpenAI 兼容 messages，支持 base64 图像）"""
+    if not req.messages:
+        raise HTTPException(status_code=400, detail="messages 不能为空")
+    try:
+        result = await ai_service.chat(
+            messages=[m.model_dump() for m in req.messages],
+            temperature=req.temperature,
+            max_tokens=req.max_tokens,
+        )
+    except AiUpstreamError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+    return AiChatResponse(content=result["content"], usage=result.get("usage"))
+
+
+@router.post("/embeddings", response_model=AiEmbedResponse)
+async def ai_embeddings(req: AiEmbedRequest):
+    """文本向量化代理（BGE-M3）"""
+    try:
+        result = await ai_service.embed(req.input)
+    except AiUpstreamError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+    return AiEmbedResponse(
+        data=result.get("data", []),
+        model=result.get("model", "bge-m3"),
+        usage=result.get("usage"),
+    )
+
+
+@router.post("/interpret-slice", response_model=InterpretSliceResponse)
+async def interpret_slice(req: InterpretSliceRequest):
+    """AI 解读推理结果切片：渲染 MRI+分割叠加快照，交给 Qwen3-VL 解读"""
+    # 1. 渲染快照 PNG（复用下载端点逻辑）
+    buf, actual_index = render_prediction_snapshot(
+        req.prediction_id, req.plane, req.index, req.modality
+    )
+    image_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+    # 2. 组装多模态消息（模型服务仅支持 base64 图片）
+    question = req.question or _DEFAULT_QUESTION
+    messages = [
+        {"role": "system", "content": _INTERPRET_SYSTEM_PROMPT},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "image",
+                    "image_url": f"data:image/png;base64,{image_b64}",
+                },
+                {"type": "text", "text": question},
+            ],
+        },
+    ]
+
+    # 3. 调用 LLM
+    try:
+        result = await ai_service.chat(messages, temperature=0.3, max_tokens=1024)
+    except AiUpstreamError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+
+    return InterpretSliceResponse(
+        prediction_id=req.prediction_id,
+        plane=req.plane,
+        index=actual_index,
+        content=result["content"],
+        usage=result.get("usage"),
+    )
+
+
+# ===== 实验记录语义检索（BGE-M3）=====
+
+# 实验文本向量缓存：{内容指纹: (exp_id列表, 向量矩阵)}
+_exp_emb_cache: dict[str, tuple[list[str], np.ndarray]] = {}
+
+
+def _exp_to_search_text(exp: ExperimentWithMetric) -> str:
+    """把实验记录拼成语义检索用的描述文本（中英双语利于 BGE-M3）"""
+    parts = [
+        f"{exp.exp_id} {exp.model_name} 实验组 {exp.exp_group}",
+    ]
+    if exp.width_scale is not None:
+        parts.append(f"宽度缩放 width_scale={exp.width_scale}")
+    if exp.norm_type:
+        parts.append(f"归一化 {exp.norm_type}")
+    if exp.mamba_policy:
+        parts.append(f"Mamba 策略 {exp.mamba_policy}")
+    for flag, name in (
+        (exp.has_mas, "MAS 多尺度注意力"),
+        (exp.has_hlmcb, "HLMCB 混合卷积-Mamba块"),
+        (exp.has_se, "SE 通道注意力"),
+        (exp.has_agd, "AGD 自适应门控"),
+    ):
+        if flag:
+            parts.append(f"启用 {name}")
+    m = exp.metric
+    if m:
+        parts.append(
+            f"Dice均值 {m.dice_avg * 100:.2f}%，HD95均值 {m.hd95_avg:.2f}mm，"
+            f"参数量 {m.params_m:.1f}M，FLOPs {m.flops_g:.1f}G，"
+            f"推理速度 {m.fps:.1f}FPS，显存 {m.gpu_memory_gb:.1f}GB"
+        )
+    return "；".join(parts)
+
+
+@router.post("/search-experiments", response_model=ExperimentSearchResponse)
+async def search_experiments(
+    req: ExperimentSearchRequest, db: Session = Depends(get_db)
+):
+    """基于 BGE-M3 的实验记录语义检索：自然语言描述 → 最相关实验 top_k"""
+    query = req.query.strip()
+    if not query:
+        raise HTTPException(status_code=400, detail="query 不能为空")
+    top_k = max(1, min(req.top_k, 50))
+
+    exps = experiment_service.get_experiments(db)
+    if not exps:
+        raise HTTPException(status_code=404, detail="暂无实验数据，请先初始化数据库")
+
+    texts = [_exp_to_search_text(e) for e in exps]
+    exp_ids = [e.exp_id for e in exps]
+
+    try:
+        # 实验文本向量（内容指纹命中则复用缓存）
+        fingerprint = hashlib.sha256("\n".join(texts).encode("utf-8")).hexdigest()
+        cached = _exp_emb_cache.get(fingerprint)
+        if cached is not None:
+            matrix = cached[1]
+        else:
+            resp = await ai_service.embed(texts)
+            matrix = np.array([d["embedding"] for d in resp["data"]], dtype=np.float32)
+            _exp_emb_cache.clear()  # 只保留一份，避免膨胀
+            _exp_emb_cache[fingerprint] = (exp_ids, matrix)
+
+        # 查询向量
+        q_resp = await ai_service.embed(query)
+        q_vec = np.array(q_resp["data"][0]["embedding"], dtype=np.float32)
+    except AiUpstreamError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+
+    # 余弦相似度（BGE-M3 输出已归一化）
+    q_norm = np.linalg.norm(q_vec)
+    scores = matrix @ q_vec / (np.linalg.norm(matrix, axis=1) * q_norm + 1e-9)
+    order = np.argsort(-scores)[:top_k]
+
+    exp_map = {e.exp_id: e for e in exps}
+    items = []
+    for idx in order:
+        exp = exp_map[exp_ids[idx]]
+        items.append(
+            ExperimentSearchItem(
+                exp_id=exp.exp_id,
+                model_name=exp.model_name,
+                exp_group=exp.exp_group,
+                score=round(float(scores[idx]), 4),
+                summary=texts[idx],
+                dice_avg=exp.metric.dice_avg if exp.metric else None,
+                hd95_avg=exp.metric.hd95_avg if exp.metric else None,
+                params_m=exp.metric.params_m if exp.metric else None,
+            )
+        )
+    return ExperimentSearchResponse(query=query, items=items)
