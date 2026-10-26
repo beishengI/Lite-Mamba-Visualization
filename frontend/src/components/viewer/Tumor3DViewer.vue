@@ -22,7 +22,7 @@
 
     <!-- 左上角信息条 -->
     <div v-if="ready && !emptyVolume" class="t3d-info-bar">
-      <span>3D 表面网格</span>
+      <span>3D 立体模型</span>
       <span class="mono">降采样×{{ header?.downsample ?? 2 }}</span>
     </div>
 
@@ -40,8 +40,16 @@
           :step="0.05"
           :show-tooltip="false"
           class="region-opacity"
-          :disabled="!st.visible"
+          :disabled="!st.visible || st.key === 'brain'"
         />
+      </div>
+      <!-- 脑外壳显示模式：实体（立体感）/ 透视（观察内部肿瘤） -->
+      <div v-if="hasBrain" class="section-row brain-mode-row" title="实体：完整颅形立体展示；透视：半透明观察内部肿瘤">
+        <span class="section-text">脑部显示</span>
+        <el-radio-group v-model="brainMode" size="small">
+          <el-radio-button value="solid">实体</el-radio-button>
+          <el-radio-button value="xray">透视</el-radio-button>
+        </el-radio-group>
       </div>
       <label class="section-row" title="参考面叠加当前切位的 MRI 切片">
         <input v-model="showMri" type="checkbox" class="region-check" />
@@ -105,8 +113,19 @@ const emptyVolume = ref(false)
 const header = shallowRef<MeshHeader | null>(null)
 const ready = computed(() => !!header.value && !loading.value && !error.value)
 const progressText = ref('正在生成 3D 网格...')
-const showMri = ref(true)
+// MRI 参考面默认关闭：带纹理的参考面近乎不透明，会像刀面一样把立体模型
+// “切开”遮挡一半（视觉上误以为模型缺失）；需要时手动勾选叠加。
+const showMri = ref(false)
 const sectionEnabled = ref(false)
+
+/** 脑外壳显示模式：实体（不透明立体）/ 透视（半透明看内部肿瘤）。
+ *  默认透视：避免不透明白壳挡住颅骨轮廓与内部肿瘤，打开 3D 即见完整颅骨。
+ *  注意：颅顶曲面与默认俯视视角近似掠射角，半透明叠加下极易淡出视线，
+ *  被误读为"只有颅底"；透视透明度不宜过低（0.28→0.5），保住颅顶存在感 */
+type BrainMode = 'solid' | 'xray'
+const brainMode = ref<BrainMode>('xray')
+const BRAIN_OPACITY: Record<BrainMode, number> = { solid: 1, xray: 0.5 }
+const hasBrain = computed(() => structures.some((s) => s.key === 'brain'))
 
 interface StructureState {
   key: RegionKey
@@ -129,16 +148,17 @@ let loadSeq = 0
 
 // 裁剪平面固定三枚（世界坐标系，几何体不整体平移），材质只引用同一数组实例。
 // 法向取负轴方向：保留 signed distance = n·p + c ≥ 0，即保留索引 ≤ crosshair 的低侧。
+// 世界轴映射：X=左右(sagittal)、Y=上下(axial)、Z=前后(coronal)，真实"上"对齐场景 Y
 const clipPlanes = [
-  new THREE.Plane(new THREE.Vector3(0, 0, -1), 1e6), // axial：保留 z ≤ 边界
-  new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6), // coronal：保留 y ≤ 边界
-  new THREE.Plane(new THREE.Vector3(-1, 0, 0), 1e6), // sagittal：保留 x ≤ 边界
+  new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6), // axial：保留 y ≤ 边界（水平切面）
+  new THREE.Plane(new THREE.Vector3(0, 0, -1), 1e6), // coronal：保留 z ≤ 边界（冠状垂直切）
+  new THREE.Plane(new THREE.Vector3(-1, 0, 0), 1e6), // sagittal：保留 x ≤ 边界（矢状垂直切）
 ]
 
 const AXIS_DIRS: Record<AxisName, THREE.Vector3> = {
-  axial: new THREE.Vector3(0, 0, 1),
-  coronal: new THREE.Vector3(0, 1, 0),
-  sagittal: new THREE.Vector3(1, 0, 0),
+  axial: new THREE.Vector3(0, 1, 0), // 上下 = 世界 Y
+  coronal: new THREE.Vector3(0, 0, 1), // 前后 = 世界 Z
+  sagittal: new THREE.Vector3(1, 0, 0), // 左右 = 世界 X
 }
 const HANDLE_COLOR: Record<AxisName, number> = {
   axial: 0xe0a030,
@@ -168,11 +188,14 @@ function initScene() {
   controls.dampingFactor = 0.08
   controls.maxDistance = 1500
 
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 2.6))
-  const key = new THREE.DirectionalLight(0xffffff, 1.9)
+  // 亮度以“外壳呈实心、顶部不过曝”为准：旧值 2.6/1.9/0.7 会把浅色外壳顶部
+  // 打成纯白并入背景色，视觉上像模型被削平；几何完整后无需强光补偿。
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 1.15))
+  // 主光抬高偏后：颅顶曲面法线朝上，俯视视角下需要更强的顶向照明才不至于淡出
+  const key = new THREE.DirectionalLight(0xffffff, 1.25)
   key.position.set(300, 420, 260)
   scene.add(key)
-  const fill = new THREE.DirectionalLight(0xffffff, 0.7)
+  const fill = new THREE.DirectionalLight(0xffffff, 0.45)
   fill.position.set(-260, -160, -220)
   scene.add(fill)
 
@@ -235,49 +258,98 @@ async function loadMesh() {
   }
 }
 
+/** 是否被外层实体遮蔽：颅骨外壳(可见且不透明)或脑壳(实体+可见)都会包住肿瘤。
+ *  此时关闭肿瘤材质的深度测试让其“穿透”外壳可见，避免误以为病灶缺失 */
+function brainSolidCovering(): boolean {
+  const skull = structures.find((s) => s.key === 'skull')
+  if (skull && skull.visible && skull.opacity >= 0.99) return true
+  const brain = structures.find((s) => s.key === 'brain')
+  return !!brain && brain.visible && brainMode.value === 'solid'
+}
+
+function applyTumorDepthTest() {
+  if (!tumorGroup) return
+  const solid = brainSolidCovering()
+  for (const child of tumorGroup.children) {
+    const mesh = child as THREE.Mesh
+    const key =
+      mesh.material instanceof THREE.MeshPhongMaterial
+        ? ((mesh.material as any).userData?.structureKey as RegionKey | undefined)
+        : undefined
+    if (!key || key === 'brain' || key === 'skull') continue
+    ;(mesh.material as THREE.MeshPhongMaterial).depthTest = !solid
+  }
+}
+
 function rebuild(parsed: ReturnType<typeof parseMeshPayload>) {
   clearTumorGroup()
 
   const previous = new Map(structures.map((s) => [s.key, s]))
   structures.length = 0
   for (const meta of parsed.header.structures) {
+    // 空脑结构（无 MRI）不入控制列表，避免多余行；肿瘤区域空结构保留原逻辑（隐藏占位）
+    if (meta.key === 'brain' && !meta.vertex_count) continue
+    if (meta.key === 'skull' && !meta.vertex_count) continue
     const old = previous.get(meta.key)
     structures.push({
       key: meta.key,
       name: meta.name,
       color: meta.color,
+      // 颅骨外壳默认高不透明度骨色（0.85）：俯视掠射角下颅顶曲面容易淡出，
+      // 低透明度会被误读为"只有颅底"；用户可自行调低/隐藏；脑壳经 brainMode 接管
       visible: old ? old.visible : true,
-      opacity: old ? old.opacity : meta.key === 'wt' ? 0.3 : meta.key === 'tc' ? 0.55 : 0.95,
+      opacity: old
+        ? old.opacity
+        : meta.key === 'wt'
+          ? 0.3
+          : meta.key === 'tc'
+            ? 0.55
+            : meta.key === 'et'
+              ? 0.95
+              : meta.key === 'skull'
+                ? 0.85
+                : BRAIN_OPACITY[brainMode.value],
     })
   }
 
   let hasContent = false
-  for (const key of ['wt', 'tc', 'et'] as RegionKey[]) {
+  for (const key of ['skull', 'brain', 'wt', 'tc', 'et'] as RegionKey[]) {
     const geo = parsed.geometries[key]
     if (!geo) continue
     hasContent = true
-    const st = structures.find((s) => s.key === key)!
+    const st = structures.find((s) => s.key === key)
+    if (!st) continue
 
     const geometry = new THREE.BufferGeometry()
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(Array.from(geo.positions), 3))
-    geometry.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from(geo.normals), 3))
-    geometry.setIndex(new THREE.Uint32BufferAttribute(Array.from(geo.indices), 3))
+    geometry.setAttribute('position', new THREE.BufferAttribute(geo.positions, 3))
+    geometry.setAttribute('normal', new THREE.BufferAttribute(geo.normals, 3))
+    // 索引属性必须 itemSize=1：Three 直接把 index.count 当作 drawElements 的索引数，
+    // 传 3 会让 count 缩为实际索引数的 1/3，只绘制前 1/3 三角形（模型大面积缺失）
+    geometry.setIndex(new THREE.BufferAttribute(geo.indices, 1))
 
+    const isBrain = key === 'brain'
+    const isSkull = key === 'skull'
     const material = new THREE.MeshPhongMaterial({
       color: st.color,
-      shininess: 26,
+      shininess: isBrain ? 46 : 26,
+      specular: isBrain ? new THREE.Color(0x333333) : new THREE.Color(0x111111),
       side: THREE.DoubleSide,
-      transparent: st.opacity < 1,
-      opacity: st.opacity,
-      depthWrite: key === 'et',
+      transparent: isSkull ? st.opacity < 1 : isBrain ? brainMode.value === 'xray' : st.opacity < 1,
+      opacity: isSkull ? st.opacity : isBrain ? BRAIN_OPACITY[brainMode.value] : st.opacity,
+      depthWrite: isSkull ? false : isBrain ? brainMode.value === 'solid' : key === 'et',
       clippingPlanes: clipPlanes,
     })
     material.userData.structureKey = key
 
     const mesh = new THREE.Mesh(geometry, material)
-    mesh.renderOrder = key === 'wt' ? 2 : key === 'tc' ? 1 : 0
+    // 绘序：颅骨外壳最外层(先画，作背景)，脑外壳次之，肿瘤按 wt(外层)→tc→et(内核)
+    // 依次后绘——ET 是最内层，若先绘会被半透明 TC/WT 盖成暗色，视觉上误以为缺失；
+    // 无脑/颅骨时保持原有相对顺序（整体偏移不影响排序语义）
+    mesh.renderOrder = isSkull ? -2 : isBrain ? -1 : key === 'wt' ? 0 : key === 'tc' ? 1 : 2
     tumorGroup!.add(mesh)
   }
+
+  applyTumorDepthTest()
 
   if (!hasContent) {
     emptyVolume.value = true
@@ -321,37 +393,37 @@ function makeAnchoredPlane(p00: THREE.Vector3, p10: THREE.Vector3, p01: THREE.Ve
 }
 
 /**
- * 三平面的世界角点定义。约定"从各正轴向原点看去时纹理呈正立"：
- * - axial(⊥Z)：u 沿 X(W)=切片列，v 沿 Y(H)=切片行（行 0 在 Y=0 顶）
- * - coronal(⊥Y)：u 沿 X(W)=列，v 沿 Z(D)=行（行 0 在 Z=0）
- * - sagittal(⊥X)：u 沿 Y(H)=切片列，v 沿 Z(D)=行（行 0 在 Z=0）
- * 后端切片行序均为 [D 或 H 维在前]，与上述一一对应。
+ * 三平面的世界角点定义。世界轴 X=左右(W)、Y=上下(D)、Z=前后(H)；
+ * 纹理顶边(v=1)对应后端切片行 0，与 2D 视图显示行序一致：
+ * - axial(⊥Y)：u 沿 X(W)=切片列，v 沿 Z(H)=切片行
+ * - coronal(⊥Z)：u 沿 X(W)=列，v 沿 Y(D)=行
+ * - sagittal(⊥X)：u 沿 Z(H)=列，v 沿 Y(D)=行
  */
 function planeCorners(axis: AxisName, ch: Crosshair3): [THREE.Vector3, THREE.Vector3, THREE.Vector3] {
   const scale = worldScale()
   const [D, H, W] = header.value?.dims ?? [256, 256, 256]
-  const sx = W * scale[0]
-  const sy = H * scale[1]
-  const sz = D * scale[2]
+  const sx = W * scale[0] // 世界 X = 左右
+  const sy = D * scale[1] // 世界 Y = 上下
+  const sz = H * scale[2] // 世界 Z = 前后
   if (axis === 'axial') {
-    const zc = (ch.axial + 0.5) * scale[2]
-    return [
-      new THREE.Vector3(0, sy, zc),
-      new THREE.Vector3(sx, sy, zc),
-      new THREE.Vector3(0, 0, zc),
-    ]
-  }
-  if (axis === 'coronal') {
-    const yc = (ch.coronal + 0.5) * scale[1]
+    const yc = (ch.axial + 0.5) * scale[1]
     return [
       new THREE.Vector3(0, yc, sz),
       new THREE.Vector3(sx, yc, sz),
       new THREE.Vector3(0, yc, 0),
     ]
   }
+  if (axis === 'coronal') {
+    const zc = (ch.coronal + 0.5) * scale[2]
+    return [
+      new THREE.Vector3(0, sy, zc),
+      new THREE.Vector3(sx, sy, zc),
+      new THREE.Vector3(0, 0, zc),
+    ]
+  }
   const xc = (ch.sagittal + 0.5) * scale[0]
   return [
-    new THREE.Vector3(xc, 0, sz),
+    new THREE.Vector3(xc, sy, 0),
     new THREE.Vector3(xc, sy, sz),
     new THREE.Vector3(xc, 0, 0),
   ]
@@ -382,10 +454,10 @@ function buildClipHandles() {
   refreshAllSliceTextures()
 }
 
-/** 体素索引 → 世界坐标的每轴缩放 */
+/** 体素索引 → 世界坐标的每轴缩放（世界 X/Y/Z = W/D/H = 左右/上下/前后） */
 function worldScale(): [number, number, number] {
   const s = header.value?.spacing ?? [1, 1, 1]
-  return [s[2], s[1], s[0]]
+  return [s[2], s[0], s[1]]
 }
 
 /** 把页面级 crosshair 同步到裁剪平面常量并用绝对角点重建参考面几何 */
@@ -396,8 +468,8 @@ function syncCrosshairToScene() {
   if (!sectionEnabled.value) {
     for (const p of clipPlanes) p.constant = 1e6
   } else {
-    clipPlanes[0].constant = (ch.axial + 0.5) * scale[2]
-    clipPlanes[1].constant = (ch.coronal + 0.5) * scale[1]
+    clipPlanes[0].constant = (ch.axial + 0.5) * scale[1]
+    clipPlanes[1].constant = (ch.coronal + 0.5) * scale[2]
     clipPlanes[2].constant = (ch.sagittal + 0.5) * scale[0]
   }
 
@@ -424,7 +496,7 @@ function syncCrosshairToScene() {
   }
 }
 
-// 结构显隐/透明度 → 材质属性联动
+// 结构显隐/透明度 → 材质属性联动（脑外壳透明度由 brainMode 接管，不受滑块影响）
 watch(
   structures,
   () => {
@@ -440,13 +512,37 @@ watch(
       if (!st) continue
       mesh.visible = st.visible
       const mat = mesh.material as THREE.MeshPhongMaterial
-      mat.opacity = st.opacity
-      mat.transparent = st.opacity < 1
-      mat.depthWrite = st.opacity > 0.9
+      if (key === 'brain') {
+        mat.opacity = BRAIN_OPACITY[brainMode.value]
+        mat.transparent = brainMode.value === 'xray'
+        mat.depthWrite = brainMode.value === 'solid'
+      } else if (key === 'skull') {
+        // 颅骨外壳保持半透明，不写深度，避免遮挡内部脑/肿瘤的透明排序
+        mat.opacity = st.opacity
+        mat.transparent = st.opacity < 1
+        mat.depthWrite = false
+      } else {
+        mat.opacity = st.opacity
+        mat.transparent = st.opacity < 1
+        mat.depthWrite = st.opacity > 0.9
+      }
     }
+    // 脑壳显隐变化会改变肿瘤是否被遮挡，同步肿瘤深度测试策略；
+    // 同时保障颅骨/脑壳不被视锥裁剪
+    applyTumorDepthTest()
+    ensureCameraFits()
   },
   { deep: true },
 )
+
+// 脑部显示模式切换：同步 structures 状态（滑块显示值）并触发材质刷新，随后重绘保证透明排序正确
+watch(brainMode, () => {
+  const st = structures.find((s) => s.key === 'brain')
+  if (st) st.opacity = BRAIN_OPACITY[brainMode.value]
+  applyTumorDepthTest()
+  ensureCameraFits()
+  renderer?.render(scene!, camera!)
+})
 
 watch(
   () => ({ ...props.crosshair }),
@@ -455,6 +551,12 @@ watch(
     scheduleSliceTextureRefresh()
   },
 )
+
+// 剖开开关必须立即同步：否则取消勾选后裁剪平面常量不复位，
+// 模型会保持被切掉的状态，视觉上误以为“模型不完整”
+watch(sectionEnabled, () => {
+  syncCrosshairToScene()
+})
 
 watch(showMri, () => {
   if (showMri.value) refreshAllSliceTextures()
@@ -578,7 +680,7 @@ function applyMapToHandle(axis: AxisName, canvas: HTMLCanvasElement, index: numb
   if (old && mat.map === old) old.dispose()
   mat.map = tex
   mat.color.set(0xffffff)
-  mat.opacity = 0.94
+  mat.opacity = 0.82
   mat.needsUpdate = true
   sliceTextures.set(axis, tex)
 }
@@ -635,8 +737,8 @@ function onPointerMove(e: PointerEvent) {
   if (!intersectDragPlane(e, p)) return
   const deltaWorld = p.clone().sub(dragStartPoint)
   const axisComp =
-    dragAxis === 'axial' ? deltaWorld.z : dragAxis === 'coronal' ? deltaWorld.y : deltaWorld.x
-  const scale = worldScale()[{ axial: 2, coronal: 1, sagittal: 0 }[dragAxis]]
+    dragAxis === 'axial' ? deltaWorld.y : dragAxis === 'coronal' ? deltaWorld.z : deltaWorld.x
+  const scale = worldScale()[{ axial: 1, coronal: 2, sagittal: 0 }[dragAxis]]
 
   const dims = header.value?.dims
   const maxIdx = dims
@@ -664,27 +766,49 @@ function onPointerUp(e: PointerEvent) {
 }
 
 // ===== 相机 =====
-function resetCamera() {
-  if (!camera || !controls || !header.value) return
+/** 计算所有可见实体（Phong 材质）网格的包围盒；颅骨/脑壳/肿瘤均计入，保证框全外壳 */
+function visibleBox(): THREE.Box3 {
   const box = new THREE.Box3()
-  for (const child of tumorGroup!.children) {
+  for (const child of tumorGroup?.children ?? []) {
     const mesh = child as THREE.Mesh
     const mat = mesh.material as THREE.Material | undefined
-    // 只统计肿瘤网格（Phong 材质），跳过参考面手柄（Basic 材质）
+    // 只统计可见的实体网格（Phong 材质），跳过参考面手柄（Basic 材质）
     if (!mat || mat.type !== 'MeshPhongMaterial') continue
+    if (!mesh.visible) continue
     mesh.geometry.computeBoundingBox()
     box.union(mesh.geometry.boundingBox!)
   }
+  return box
+}
+
+/** 框住当前可见外壳并重置视角：首次加载与"重置视角"按钮用 */
+function resetCamera() {
+  if (!camera || !controls || !header.value) return
+  const box = visibleBox()
   if (box.isEmpty()) return
   const center = box.getCenter(new THREE.Vector3())
   const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 10)
   controls.target.copy(center)
-  const dist = (radius * 0.9) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
-  camera.position.set(center.x + dist * 0.62, center.y + dist * 0.45, center.z + dist * 0.66)
+  // 系数 1.25：留出边距，兼容非正方形画布（fov 为垂直视角，宽画布安全）
+  const dist = (radius * 1.25) / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+  // 俯仰角压低（约 20°）：过高俯角下颅顶曲面近似掠射角、淡出成"椭圆环"，
+  // 容易被误读为"只有颅底"；侧偏视角让头颅立体轮廓与颅顶都清晰可辨
+  camera.position.set(center.x + dist * 0.72, center.y + dist * 0.26, center.z + dist * 0.64)
   camera.near = Math.max(dist / 100, 0.5)
   camera.far = dist * 20
   camera.updateProjectionMatrix()
   controls.update()
+}
+
+/** 结构显隐/脑壳模式变化后调用：确保可见外壳不被 far/near 视锥裁剪，不改用户朝向与位置 */
+function ensureCameraFits() {
+  if (!camera || !header.value) return
+  const box = visibleBox()
+  if (box.isEmpty()) return
+  const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 10)
+  camera.far = Math.max(camera.far, radius * 20)
+  camera.near = Math.min(camera.near, Math.max(radius / 100, 0.5))
+  camera.updateProjectionMatrix()
 }
 
 // ===== 生命周期 =====
@@ -816,6 +940,12 @@ watch(
 .section-row {
   cursor: pointer;
   margin-top: 2px;
+}
+
+.brain-mode-row {
+  cursor: default;
+  justify-content: space-between;
+  gap: var(--sp-3);
 }
 
 .region-check {

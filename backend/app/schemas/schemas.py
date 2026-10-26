@@ -186,6 +186,7 @@ class AiChatRequest(BaseModel):
     messages: list[AiChatMessage]
     temperature: float = 0.7
     max_tokens: int = 1024
+    stream: bool = True  # 是否启用流式 SSE 输出
 
 
 class AiChatResponse(BaseModel):
@@ -217,6 +218,10 @@ class InterpretSliceResponse(BaseModel):
     index: int
     content: str
     usage: Optional[dict] = None
+    # 被解读切片的快照图（PNG 的 base64，不含 data: 前缀），供前端预览框展示；无则 None
+    image_base64: Optional[str] = None
+    # 该平面的总切片数，供前端翻页判断边界；无法确定时为 None
+    total_slices: Optional[int] = None
 
 
 class ExperimentSearchRequest(BaseModel):

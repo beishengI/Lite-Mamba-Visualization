@@ -4,14 +4,17 @@
 并提供基于推理结果切片的"AI 解读"与实验记录语义检索能力。
 """
 
+import asyncio
 import base64
 import hashlib
+import json
 
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
-from app.api.predict import render_prediction_snapshot
+from app.api.predict import _load_prediction_volume, render_prediction_snapshot
 from app.core.database import get_db
 from app.schemas.schemas import (
     AiChatRequest,
@@ -49,14 +52,42 @@ async def ai_health():
     return await ai_service.health()
 
 
-@router.post("/chat", response_model=AiChatResponse)
+def _sse(event: str, data: dict) -> str:
+    """组装一条 SSE 消息"""
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.post("/chat")
 async def ai_chat(req: AiChatRequest):
-    """通用对话代理（OpenAI 兼容 messages，支持 base64 图像）"""
+    """通用对话代理（OpenAI 兼容 messages，支持 base64 图像）
+
+    stream=True 时返回 SSE 流：event=delta（文本片段）/ event=done（结束）。
+    """
     if not req.messages:
         raise HTTPException(status_code=400, detail="messages 不能为空")
+
+    messages = [m.model_dump() for m in req.messages]
+
+    # ---- 流式分支 ----
+    if req.stream:
+        async def event_generator():
+            try:
+                async for text in ai_service.chat_stream(
+                    messages=messages,
+                    temperature=req.temperature,
+                    max_tokens=req.max_tokens,
+                ):
+                    yield _sse("delta", {"text": text})
+                yield _sse("done", {})
+            except AiUpstreamError as e:
+                yield _sse("error", {"detail": str(e), "status_code": e.status_code})
+
+        return StreamingResponse(event_generator(), media_type="text/event-stream")
+
+    # ---- 非流式分支（保持原逻辑）----
     try:
         result = await ai_service.chat(
-            messages=[m.model_dump() for m in req.messages],
+            messages=messages,
             temperature=req.temperature,
             max_tokens=req.max_tokens,
         )
@@ -79,14 +110,30 @@ async def ai_embeddings(req: AiEmbedRequest):
     )
 
 
-@router.post("/interpret-slice", response_model=InterpretSliceResponse)
+@router.post("/interpret-slice")
 async def interpret_slice(req: InterpretSliceRequest):
-    """AI 解读推理结果切片：渲染 MRI+分割叠加快照，交给 Qwen3-VL 解读"""
+    """AI 解读推理结果切片：渲染 MRI+分割叠加快照，交给 Qwen3-VL 流式解读
+
+    始终返回 SSE 流：
+    - event=meta: 快照影像 + 总切片数（一次性）
+    - event=delta: 文本片段（逐 token）
+    - event=done: 结束标志
+    - event=error: 错误信息
+    """
     # 1. 渲染快照 PNG（复用下载端点逻辑）
     buf, actual_index = render_prediction_snapshot(
         req.prediction_id, req.plane, req.index, req.modality
     )
     image_b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+    # 1.5 该平面的总切片数（体形状 [D, H, W]；读失败不阻塞解读）
+    total_slices = None
+    try:
+        volume = _load_prediction_volume(req.prediction_id)
+        axis = {"axial": 0, "coronal": 1, "sagittal": 2}.get(req.plane, 0)
+        total_slices = int(volume.shape[axis])
+    except Exception:  # noqa: BLE001 - 翻页为增强能力，缺失时前端隐藏翻页按钮
+        pass
 
     # 2. 组装多模态消息（模型服务仅支持 base64 图片）
     question = req.question or _DEFAULT_QUESTION
@@ -104,19 +151,27 @@ async def interpret_slice(req: InterpretSliceRequest):
         },
     ]
 
-    # 3. 调用 LLM
-    try:
-        result = await ai_service.chat(messages, temperature=0.3, max_tokens=1024)
-    except AiUpstreamError as e:
-        raise HTTPException(status_code=e.status_code, detail=str(e))
+    # 3. 流式返回：先 meta，再 delta，最后 done
+    async def event_generator():
+        # 先发送元数据（影像 + 切片信息）
+        yield _sse("meta", {
+            "prediction_id": req.prediction_id,
+            "plane": req.plane,
+            "index": actual_index,
+            "image_base64": image_b64,
+            "total_slices": total_slices,
+        })
+        # 流式文本内容
+        try:
+            async for text in ai_service.chat_stream(
+                messages, temperature=0.3, max_tokens=1024
+            ):
+                yield _sse("delta", {"text": text})
+            yield _sse("done", {})
+        except AiUpstreamError as e:
+            yield _sse("error", {"detail": str(e), "status_code": e.status_code})
 
-    return InterpretSliceResponse(
-        prediction_id=req.prediction_id,
-        plane=req.plane,
-        index=actual_index,
-        content=result["content"],
-        usage=result.get("usage"),
-    )
+    return StreamingResponse(event_generator(), media_type="text/event-stream")
 
 
 # ===== 实验记录语义检索（BGE-M3）=====

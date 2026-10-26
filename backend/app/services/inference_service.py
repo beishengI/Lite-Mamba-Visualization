@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+import re
 import shutil
 from pathlib import Path
 from uuid import uuid4
@@ -76,6 +77,8 @@ class InferenceService:
         # 加载标签图（多通道输出归一化为 3D 0-3 标签，保证切片/统计/网格三条链路一致）
         labelmap = ensure_label_volume(load_nifti_label(selected_nii))
 
+        # 记录来源病例 ID（文件名中提取），供 3D 网格端点查找对应 MRI 生成脑外壳
+        case_match = re.search(r"(BraTS-GLI-\d+-\d+)", selected_nii.name)
         self.predictions[prediction_id]["progress"] = 0.7
         self.predictions[prediction_id]["message"] = "计算分割统计信息..."
 
@@ -93,6 +96,8 @@ class InferenceService:
         self.predictions[prediction_id]["path"] = str(dest_path)
         self.predictions[prediction_id]["stats"] = stats
         self.predictions[prediction_id]["is_demo"] = True
+        if case_match:
+            self.predictions[prediction_id]["case_id"] = case_match.group(1)
 
     async def _real_inference(self, prediction_id: str, file_content: bytes, filename: str):
         """真实推理模式（可选）"""
@@ -156,7 +161,9 @@ class InferenceService:
             return False
 
         try:
-            labelmap = load_nifti_label(full_path)
+            # 与 _demo_inference 保持一致：多通道输出（5D one-hot）必须先归一化为
+            # 3D 0-3 标签体，否则 stats 按通道值比较会完全错乱（tc==wt、et=0）。
+            labelmap = ensure_label_volume(load_nifti_label(full_path))
             stats = self._compute_stats(labelmap)
         except Exception:
             return False
@@ -169,6 +176,8 @@ class InferenceService:
             "stats": stats,
             "filename": f"{prediction_id}.nii.gz",
             "is_demo": True,
+            # 演示病例的 prediction_id 即病例名，供 mesh 端点查找 MRI
+            "case_id": prediction_id,
         }
         return True
 

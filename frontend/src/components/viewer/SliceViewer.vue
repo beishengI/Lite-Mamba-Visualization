@@ -11,10 +11,11 @@
     <!-- Canvas 始终挂载，避免滚动加载时被卸载重建导致白屏 -->
     <canvas v-show="sliceData && !error" ref="canvasRef" class="slice-canvas" />
 
-    <!-- 初次加载浮层（无数据时才显示，滚动切换切片时不显示） -->
-    <div v-if="loading && !sliceData" class="slice-overlay">
-      <el-icon class="is-loading"><Loading /></el-icon>
-      <span>加载中...</span>
+    <!-- 初次加载/无数据浮层：只要没有切片数据且无错误就显示占位，
+         避免防抖等待期间画布区域一片空白 -->
+    <div v-if="!sliceData && !error" class="slice-overlay">
+      <el-icon v-if="loading" class="is-loading"><Loading /></el-icon>
+      <span>{{ loading ? '加载中...' : '等待切片数据...' }}</span>
     </div>
 
     <!-- 错误浮层 -->
@@ -107,13 +108,13 @@ function labelColor(label: number): [number, number, number] {
   return labelColors[label] ?? [255, 255, 255]
 }
 
-// 供父组件截取当前画布快照（用于 AI 解读等场景）
+// 供父组件截取当前画布快照（用于 AI 解读等场景）；并暴露总切片数供 AI 弹窗翻页用
 function getSnapshot(): string | null {
   if (!canvasRef.value || !sliceData.value) return null
   return canvasRef.value.toDataURL('image/png')
 }
 
-defineExpose({ getSnapshot })
+defineExpose({ getSnapshot, totalSlices })
 
 function loadSlice(debounce = true) {
   if (!props.caseId || !props.expId) return

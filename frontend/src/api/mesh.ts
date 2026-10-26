@@ -11,9 +11,10 @@ import axios from 'axios'
 
 const api = axios.create({ baseURL: '/api' })
 
-export type RegionKey = 'wt' | 'tc' | 'et'
+/** brain 为 MRI 强度派生的脑组织外壳（无 MRI 时后端不生成该结构）；skull 为颅骨外壳 */
+export type RegionKey = 'wt' | 'tc' | 'et' | 'brain' | 'skull'
 
-/** 与三视图滑块共享的体素坐标（axial 沿 D、coronal 沿 H、sagittal 沿 W） */
+/** 与三视图滑块共享的体素坐标（axial 沿 D=上下、coronal 沿 H=前后、sagittal 沿 W=左右） */
 export interface Crosshair3 {
   axial: number
   coronal: number
@@ -33,7 +34,7 @@ export interface MeshStructureMeta {
 
 export interface MeshHeader {
   version: number
-  dims: [number, number, number] // [D, H, W]，axial/coronal/sagittal 分别沿 D/H/W
+  dims: [number, number, number] // [D, H, W] = [上下, 前后, 左右]，axial/coronal/sagittal 分别沿 D/H/W
   spacing: [number, number, number]
   downsample: number
   structures: MeshStructureMeta[]
@@ -92,7 +93,7 @@ export function parseMeshPayload(buffer: ArrayBuffer): ParsedMesh {
   const f32 = new Float32Array(buffer, base)
   const u32 = new Uint32Array(buffer, base)
 
-  const geometries: ParsedMesh['geometries'] = { wt: null, tc: null, et: null }
+  const geometries: ParsedMesh['geometries'] = { wt: null, tc: null, et: null, brain: null, skull: null }
   for (const meta of header.structures) {
     if (!meta.vertex_count || !meta.index_count) continue
     const pOff = meta.offsets.positions / 4

@@ -21,8 +21,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# GZip 压缩（3D 网格等大二进制响应）
-app.add_middleware(GZipMiddleware, minimum_size=4096)
+# GZip 压缩（切片 JSON、3D 网格等大响应）；阈值 8KB 避开 4-6KB 缩略图 PNG 的无意义压缩
+app.add_middleware(GZipMiddleware, minimum_size=8192)
 
 # 注册路由
 app.include_router(experiments.router)

@@ -26,6 +26,16 @@
       >
         <div class="item-thumb">
           <span class="item-index mono">{{ c.id }}</span>
+          <img
+            v-if="!failedIds[c.case_id]"
+            :src="thumbUrl(c)"
+            :alt="c.case_id"
+            class="thumb-img"
+            loading="lazy"
+            decoding="async"
+            fetchpriority="low"
+            @error="onThumbError(c.case_id)"
+          />
         </div>
         <div class="item-label">{{ c.case_id }}</div>
       </div>
@@ -53,6 +63,17 @@ const emit = defineEmits<{
 }>()
 
 const searchKeyword = ref('')
+
+// 缩略图失败时隐藏 img，露出底层编号占位；未加载完成时 img 无像素，编号自然可见
+const failedIds = ref<Record<string, boolean>>({})
+
+function thumbUrl(c: Case): string {
+  return `/api/cases/${encodeURIComponent(c.case_id)}/thumbnail?modality=t1c&size=96`
+}
+
+function onThumbError(id: string) {
+  failedIds.value[id] = true
+}
 
 const sortedCases = computed(() => {
   return [...props.cases].sort((a, b) => a.id - b.id)
@@ -176,6 +197,7 @@ function selectCase(c: Case) {
 }
 
 .item-thumb {
+  position: relative;
   width: 100%;
   aspect-ratio: 1;
   display: flex;
@@ -187,11 +209,29 @@ function selectCase(c: Case) {
   font-weight: 500;
   color: var(--ink-3);
   letter-spacing: var(--ls-meta);
+  overflow: hidden;
+}
+
+.item-index {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.thumb-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .grid-item.active .item-thumb {
   background: var(--accent);
   color: #FFFFFF;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 .item-label {

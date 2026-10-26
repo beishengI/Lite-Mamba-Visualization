@@ -16,6 +16,7 @@ from app.schemas.schemas import (
 from app.services.inference_service import inference_service
 from app.services.mesh_service import build_mesh_payload
 from app.utils.nifti_reader import find_gt_for_case, find_mri_for_case, load_nifti_label, load_nifti_mri
+from app.utils.mesh_builder import ensure_label_volume
 from app.utils.npy_reader import extract_slice, load_labelmap
 from app.services.nifti_service import _load_volume_cached
 
@@ -179,8 +180,18 @@ def get_prediction_mesh(
     if not volume_path.exists():
         raise HTTPException(status_code=404, detail=f"推理结果文件不存在: {result_path}")
 
+    # 演示病例/演示上传的 meta 中记录了来源病例 ID，可找到对应 MRI 生成脑组织外壳；
+    # 用户上传的纯预测结果无病例来源，保持无外壳的纯肿瘤网格。
+    mri_path = None
+    pred_meta = inference_service.predictions.get(prediction_id, {})
+    case_id = pred_meta.get("case_id")
+    if not case_id and pred_meta.get("is_demo"):
+        case_id = prediction_id  # 兼容旧 meta：演示病例名即病例 ID
+    if case_id:
+        mri_path = find_mri_for_case(case_id, "t1c")
+
     try:
-        payload = build_mesh_payload(volume_path, downsample=downsample)
+        payload = build_mesh_payload(volume_path, downsample=downsample, mri_path=mri_path)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"网格生成失败: {e}")
 
@@ -224,7 +235,9 @@ def _load_prediction_volume(prediction_id: str) -> np.ndarray:
         volume = load_nifti_label(result_path)
     else:
         volume = load_labelmap(result_path)
-    return volume
+    # 预测结果目录中可能存放模型原始 5D one-hot 输出（如演示病例），
+    # 统一归一化为 3D 标签体，保证切片/快照/网格等下游一致可用。
+    return ensure_label_volume(volume)
 
 
 @router.get("/result/{prediction_id}/download/nii")

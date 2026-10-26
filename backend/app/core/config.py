@@ -2,6 +2,10 @@ from pathlib import Path
 
 from pydantic_settings import BaseSettings
 
+# backend/ 目录绝对路径：供 .env 定位使用，
+# 避免 env_file 相对路径随进程工作目录变化而读不到配置（如从项目根启动/测试）
+_BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
+
 
 class Settings(BaseSettings):
     APP_NAME: str = "论文实验模型可视化系统"
@@ -9,13 +13,14 @@ class Settings(BaseSettings):
     API_PREFIX: str = "/api"
 
     # 数据目录
-    BACKEND_DIR: Path = Path(__file__).parent.parent.parent
+    BACKEND_DIR: Path = _BACKEND_DIR
     DATA_DIR: Path = BACKEND_DIR.parent / "data"              # → 项目根/data/
     CONTEXT_DIR: Path = BACKEND_DIR.parent / "context"
     GROUND_TRUTH_DIR: Path = DATA_DIR / "extracted" / "ASNR-MICCAI-BraTS2023-GLI-Challenge-TrainingData"
     TEMP_PREDICTION_DIR: Path = DATA_DIR / "temp_predictions"
     PREDICTION_RESULTS_DIR: Path = DATA_DIR / "prediction_results"
     MESH_CACHE_DIR: Path = DATA_DIR / "mesh_cache"          # 3D 网格磁盘缓存
+    THUMBNAIL_CACHE_DIR: Path = DATA_DIR / "thumbnail_cache"  # 病例缩略图磁盘缓存
 
     # 数据库（绝对路径）
     DATABASE_URL: str = f"sqlite:///{DATA_DIR / 'visualization.db'}"
@@ -35,7 +40,8 @@ class Settings(BaseSettings):
     AI_TIMEOUT: float = 180.0
 
     class Config:
-        env_file = ".env"
+        # 绝对路径：无论从哪个工作目录启动进程都能读到 backend/.env
+        env_file = str(_BACKEND_DIR / ".env")
         env_file_encoding = "utf-8"
 
 

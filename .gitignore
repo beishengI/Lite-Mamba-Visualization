@@ -24,12 +24,14 @@ data/prediction_results_*/
 data/*/predictions/
 data/temp_predictions/
 data/mesh_cache/
+data/thumbnail_cache/
 
 # =============================================================================
 # 本地敏感信息与工具目录（不入仓库）
 # =============================================================================
 backend/.env
 .zcode/
+.trae/
 Agent/API_KEY.md
 Agent/test.jpg
 Agent/qwen3-VL-32B.txt

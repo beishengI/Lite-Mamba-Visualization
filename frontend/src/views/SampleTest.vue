@@ -412,6 +412,39 @@
           </div>
         </header>
         <div class="section-body">
+          <!-- 数字统计：即使不看饼图也能直接读到各区域体素与占比 -->
+          <div v-if="predictionStats" class="stats-numbers">
+            <div class="stat-cell">
+              <span class="stat-dot" style="background: var(--region-edema)"></span>
+              <div class="stat-text">
+                <span class="stat-name">WT 全瘤</span>
+                <span class="stat-value mono"
+                  >{{ predictionStats.wt_voxels.toLocaleString() }} 体素 ·
+                  {{ (predictionStats.wt_ratio * 100).toFixed(2) }}%</span
+                >
+              </div>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-dot" style="background: var(--region-ncr)"></span>
+              <div class="stat-text">
+                <span class="stat-name">TC 肿瘤核心</span>
+                <span class="stat-value mono"
+                  >{{ predictionStats.tc_voxels.toLocaleString() }} 体素 ·
+                  {{ (predictionStats.tc_ratio * 100).toFixed(2) }}%</span
+                >
+              </div>
+            </div>
+            <div class="stat-cell">
+              <span class="stat-dot" style="background: var(--region-et)"></span>
+              <div class="stat-text">
+                <span class="stat-name">ET 增强肿瘤</span>
+                <span class="stat-value mono"
+                  >{{ predictionStats.et_voxels.toLocaleString() }} 体素 ·
+                  {{ (predictionStats.et_ratio * 100).toFixed(2) }}%</span
+                >
+              </div>
+            </div>
+          </div>
           <div class="stats-chart-wrapper">
             <LazyChart :option="pieOption" height="280" />
           </div>
@@ -1851,6 +1884,48 @@ onBeforeUnmount(() => {
 .stats-chart-wrapper {
   max-width: 520px;
   margin: 0 auto;
+}
+
+/* 数字统计行 */
+.stats-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-4);
+  margin-bottom: var(--sp-4);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--surface-sunk);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-subtle);
+}
+
+.stat-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 180px;
+}
+
+.stat-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.stat-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-name {
+  font-size: var(--fs-meta);
+  color: var(--ink-2);
+}
+
+.stat-value {
+  font-size: var(--fs-micro);
+  color: var(--ink-4);
 }
 
 /* 下载卡片 */
