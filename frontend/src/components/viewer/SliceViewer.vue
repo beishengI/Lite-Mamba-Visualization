@@ -3,7 +3,8 @@
     class="slice-viewer"
     :class="{ focused: isFocused }"
     @wheel.prevent="onWheel"
-    @mouseenter="isFocused = true"
+    @mouseenter="onActivate"
+    @mousedown="onActivate"
     @mouseleave="isFocused = false"
     tabindex="0"
     @keydown="onKeydown"
@@ -73,7 +74,14 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'update:sliceIndex', val: number): void
+  /** 该切面被激活（悬停/点击/滚轮/键盘），供父组件做"当前切面"语义 */
+  (e: 'activate', plane: 'axial' | 'sagittal' | 'coronal'): void
 }>()
+
+function onActivate() {
+  isFocused.value = true
+  emit('activate', props.plane)
+}
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const sliceData = ref<SliceData | null>(null)

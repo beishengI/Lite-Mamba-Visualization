@@ -168,13 +168,28 @@
           </span>
         </div>
 
-        <!-- 单实验模式工具行：AI 解读按钮 + 3D 开关（布局对齐双实验对比行） -->
-        <div v-if="viewMode === 'single'" class="compare-toolbar">
-          <button class="ai-interpret-btn" @click="onSingleAiInterpret">
+        <!-- 单实验模式工具行：切面选择 + AI 解读 + 3D 开关 -->
+        <div v-if="viewMode === 'single'" class="compare-toolbar ai-toolbar">
+          <div class="plane-picker" role="radiogroup" aria-label="选择要解读的切面">
+            <span class="plane-picker-label">解读切面</span>
+            <button
+              v-for="p in PLANE_OPTIONS"
+              :key="p"
+              type="button"
+              role="radio"
+              :aria-checked="interpretPlane === p"
+              class="plane-pick-btn"
+              :class="{ active: interpretPlane === p }"
+              @click="onPlanePick(p)"
+            >
+              {{ PLANE_TEXT[p] }}
+            </button>
+          </div>
+          <button class="ai-interpret-btn ai-primary-cta" @click="onSingleAiInterpret">
             <el-icon :size="13"><MagicStick /></el-icon>
-            <span>AI 解读当前切片</span>
+            <span>解读{{ PLANE_TEXT[interpretPlane] }}</span>
           </button>
-          <span class="compare-toolbar-hint">截取当前平面切片画面，由 Qwen3-VL 解读分割结果</span>
+          <span class="compare-toolbar-hint">选切面后点按钮，或直接点切片右上角「AI 解读」</span>
           <el-checkbox v-model="show3d" class="compare-3d-toggle">肿瘤 3D</el-checkbox>
         </div>
 
@@ -185,51 +200,93 @@
           class="single-workspace"
         >
           <div class="viewer-grid" :class="{ single: displayMode !== 'all' }">
-            <SliceViewer
-              ref="singleAxialViewer"
-              v-if="displayMode === 'all' || displayMode === 'axial'"
-              :caseId="selectedCase?.case_id ?? ''"
-              :expId="selectedExpId"
-              plane="axial"
-              :sliceIndex="sliceAxial"
-              :opacity="overlayOpacity"
-              :showPrediction="showPrediction"
-              :modality="selectedModality"
-              @update:sliceIndex="sliceAxial = $event"
-              :class="{ focused: displayMode === 'axial' }"
-            />
-            <SliceViewer
-              ref="singleSagittalViewer"
-              v-if="displayMode === 'all' || displayMode === 'sagittal'"
-              :caseId="selectedCase?.case_id ?? ''"
-              :expId="selectedExpId"
-              plane="sagittal"
-              :sliceIndex="sliceSagittal"
-              :opacity="overlayOpacity"
-              :showPrediction="showPrediction"
-              :modality="selectedModality"
-              @update:sliceIndex="sliceSagittal = $event"
-              :class="{ focused: displayMode === 'sagittal' }"
-            />
-            <SliceViewer
-              ref="singleCoronalViewer"
-              v-if="displayMode === 'all' || displayMode === 'coronal'"
-              :caseId="selectedCase?.case_id ?? ''"
-              :expId="selectedExpId"
-              plane="coronal"
-              :sliceIndex="sliceCoronal"
-              :opacity="overlayOpacity"
-              :showPrediction="showPrediction"
-              :modality="selectedModality"
-              @update:sliceIndex="sliceCoronal = $event"
-              :class="{ focused: displayMode === 'coronal' }"
-            />
+            <div class="slice-slot" :class="{ 'is-active': interpretPlane === 'axial' }">
+              <SliceViewer
+                ref="singleAxialViewer"
+                v-if="displayMode === 'all' || displayMode === 'axial'"
+                :caseId="selectedCase?.case_id ?? ''"
+                :expId="selectedExpId"
+                plane="axial"
+                :sliceIndex="sliceAxial"
+                :opacity="overlayOpacity"
+                :showPrediction="showPrediction"
+                :modality="selectedModality"
+                @update:sliceIndex="sliceAxial = $event"
+                @activate="onPlaneActivate"
+                :class="{ focused: displayMode === 'axial' }"
+              />
+              <button
+                v-if="displayMode === 'all'"
+                type="button"
+                class="slice-ai-chip"
+                :class="{ active: interpretPlane === 'axial' }"
+                title="用 AI 解读这张横断面切片"
+                @click.stop="onSliceAiClick('axial')"
+              >
+                <el-icon :size="12"><MagicStick /></el-icon>
+                <span>AI 解读</span>
+              </button>
+            </div>
+            <div class="slice-slot" :class="{ 'is-active': interpretPlane === 'sagittal' }">
+              <SliceViewer
+                ref="singleSagittalViewer"
+                v-if="displayMode === 'all' || displayMode === 'sagittal'"
+                :caseId="selectedCase?.case_id ?? ''"
+                :expId="selectedExpId"
+                plane="sagittal"
+                :sliceIndex="sliceSagittal"
+                :opacity="overlayOpacity"
+                :showPrediction="showPrediction"
+                :modality="selectedModality"
+                @update:sliceIndex="sliceSagittal = $event"
+                @activate="onPlaneActivate"
+                :class="{ focused: displayMode === 'sagittal' }"
+              />
+              <button
+                v-if="displayMode === 'all'"
+                type="button"
+                class="slice-ai-chip"
+                :class="{ active: interpretPlane === 'sagittal' }"
+                title="用 AI 解读这张矢状面切片"
+                @click.stop="onSliceAiClick('sagittal')"
+              >
+                <el-icon :size="12"><MagicStick /></el-icon>
+                <span>AI 解读</span>
+              </button>
+            </div>
+            <div class="slice-slot" :class="{ 'is-active': interpretPlane === 'coronal' }">
+              <SliceViewer
+                ref="singleCoronalViewer"
+                v-if="displayMode === 'all' || displayMode === 'coronal'"
+                :caseId="selectedCase?.case_id ?? ''"
+                :expId="selectedExpId"
+                plane="coronal"
+                :sliceIndex="sliceCoronal"
+                :opacity="overlayOpacity"
+                :showPrediction="showPrediction"
+                :modality="selectedModality"
+                @update:sliceIndex="sliceCoronal = $event"
+                @activate="onPlaneActivate"
+                :class="{ focused: displayMode === 'coronal' }"
+              />
+              <button
+                v-if="displayMode === 'all'"
+                type="button"
+                class="slice-ai-chip"
+                :class="{ active: interpretPlane === 'coronal' }"
+                title="用 AI 解读这张冠状面切片"
+                @click.stop="onSliceAiClick('coronal')"
+              >
+                <el-icon :size="12"><MagicStick /></el-icon>
+                <span>AI 解读</span>
+              </button>
+            </div>
           </div>
 
         </div>
 
         <!-- 单实验 3D 面板：与双实验 .compare-3d-row 同构，置于切片下方，随 main-area 滚动 -->
-        <aside v-if="viewMode === 'single' && show3d" class="panel3d">
+        <aside v-if="viewMode === 'single' && show3d" ref="panel3dRef" class="panel3d">
           <div class="col-header">
             <span class="col-tag mono">3D</span>
             <span class="col-label">肿瘤表面 · 与滑块联动</span>
@@ -259,7 +316,7 @@
             <el-icon :size="13"><MagicStick /></el-icon>
             <span>AI 对比解读</span>
           </button>
-          <span class="compare-toolbar-hint">同时截取 L/R 两侧当前切片，由 Qwen3-VL 对比分析两个模型的分割结果</span>
+          <span class="compare-toolbar-hint">同时截取 L/R 两侧当前切片，由 qwen4-35b-a3b 对比分析两个模型的分割结果</span>
           <el-checkbox v-model="show3d" class="compare-3d-toggle">肿瘤 3D 对比</el-checkbox>
         </div>
         <div
@@ -365,25 +422,11 @@
       </main>
     </div>
 
-    <!-- AI 切片解读对话框（对比视图截图模式；:key 区分单图/对比两种会话；
-         传入切片切换提供器，支持弹窗内上下切换其它切片继续问答） -->
-    <AiInterpretDialog
-      :key="aiIsCompare ? 'compare' : 'single'"
-      v-model="aiDialogVisible"
-      :image-data-url="aiIsCompare ? undefined : aiImageDataUrl"
-      :context-label="aiIsCompare ? undefined : aiContextLabel"
-      :compare-data-urls="aiIsCompare ? aiCompareDataUrls ?? undefined : undefined"
-      :compare-labels="aiIsCompare ? aiCompareLabels ?? undefined : undefined"
-      :index="aiSliceIndex"
-      :slice-total="aiSliceTotal"
-      :fetch-slice-image="aiIsCompare ? undefined : fetchAiSliceImage"
-      :fetch-compare-image="aiIsCompare ? fetchAiCompareImage : undefined"
-    />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from "vue";
+import { ref, computed, onMounted, watch, nextTick } from "vue";
 import ThumbnailGrid from "../components/viewer/ThumbnailGrid.vue";
 import SliceViewer from "../components/viewer/SliceViewer.vue";
 import DiffSliceViewer from "../components/viewer/DiffSliceViewer.vue";
@@ -397,13 +440,14 @@ import { useViewerStore } from "../stores/viewer";
 import { useUiStore } from "../stores/ui";
 import AnimatedNumber from "../components/primitives/AnimatedNumber.vue";
 import KineticTitle from "../components/primitives/KineticTitle.vue";
-import AiInterpretDialog from "../components/ai/AiInterpretDialog.vue";
+import { useAssistantStore } from "../stores/assistant";
 import { MagicStick } from "@element-plus/icons-vue";
 import { ElMessage } from "element-plus";
 import type { Case, ExperimentWithMetric } from "../types";
 
 const viewerStore = useViewerStore();
 const uiStore = useUiStore();
+const assistant = useAssistantStore();
 
 // ---- 病例列表 ----
 const cases = ref<Case[]>([]);
@@ -493,6 +537,14 @@ const sliceCoronal = ref(64);
 // ---- 真 3D 肿瘤面板 ----
 // 三个切片索引向上汇总为体素坐标 crosshair 传给 3D；拖拽 3D 手柄时回写各自 ref
 const show3d = ref(false);
+// 打开 3D 面板时把它滚入可视区，避免面板在滚动区下方只露出半截
+const panel3dRef = ref<HTMLElement | null>(null);
+watch(show3d, (v) => {
+  if (!v) return;
+  nextTick(() => {
+    panel3dRef.value?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  });
+});
 const meshSeeded = ref(false);
 const meshCrosshair = computed<Crosshair3>(() => ({
   axial: sliceAxial.value,
@@ -542,16 +594,7 @@ const singleCoronalViewer = ref<InstanceType<typeof SliceViewer> | null>(null)
 // 对比模式：左右 viewer 引用（同时截取两图做对比解读）
 const compareLeftViewer = ref<InstanceType<typeof SliceViewer> | null>(null);
 const compareRightViewer = ref<InstanceType<typeof SliceViewer> | null>(null);
-const aiDialogVisible = ref(false);
-const aiImageDataUrl = ref("");
-const aiContextLabel = ref("");
-// 双模型对比解读状态（与单图模式互斥）
-const aiIsCompare = ref(false);
-const aiCompareDataUrls = ref<{ left: string; right: string } | null>(null);
-const aiCompareLabels = ref<{ left: string; right: string } | null>(null);
-// 弹窗内切片切换：打开时的切片索引、总切片数与单图模式所用切面
-const aiSliceIndex = ref(0);
-const aiSliceTotal = ref(0);
+// 悬浮助手切片翻页时使用的当前切面（单图模式）
 const aiSinglePlane = ref<"axial" | "sagittal" | "coronal">("axial");
 
 const PLANE_TEXT: Record<string, string> = {
@@ -578,11 +621,29 @@ async function downscaleDataUrl(url: string, maxSide = 768): Promise<string> {
   });
 }
 
-/** 单实验模式：截取当前激活平面的切片画面，交给 Qwen3-VL 解读 */
+// 三视图模式下"当前切面"= 最近悬停/点击/选择的视图（默认横断面），供 AI 解读定位
+const PLANE_OPTIONS = ["axial", "sagittal", "coronal"] as const;
+const activePlane = ref<"axial" | "sagittal" | "coronal">("axial");
+function onPlaneActivate(plane: "axial" | "sagittal" | "coronal") {
+  if (plane === "axial" || plane === "sagittal" || plane === "coronal") activePlane.value = plane;
+}
+/** 点击切面分段按钮：选中该切面；单视图模式下同步切换显示切面 */
+function onPlanePick(plane: "axial" | "sagittal" | "coronal") {
+  activePlane.value = plane;
+  if (displayMode.value !== "all") displayMode.value = plane;
+}
+/** 点击切片右上角快捷按钮：选中并立即解读该切面 */
+function onSliceAiClick(plane: "axial" | "sagittal" | "coronal") {
+  activePlane.value = plane;
+  onSingleAiInterpret();
+}
+const interpretPlane = computed<"axial" | "sagittal" | "coronal">(() =>
+  displayMode.value === "all" ? activePlane.value : (displayMode.value as "axial" | "sagittal" | "coronal")
+);
+
+/** 单实验模式：截取当前激活平面的切片画面，交给 qwen4-35b-a3b 解读 */
 function onSingleAiInterpret() {
-  // 三视图模式默认解读横断面，与切片浏览直觉一致
-  const plane =
-    displayMode.value === "all" ? "axial" : (displayMode.value as "axial" | "sagittal" | "coronal");
+  const plane = interpretPlane.value;
   const viewer =
     plane === "axial"
       ? singleAxialViewer.value
@@ -594,21 +655,21 @@ function onSingleAiInterpret() {
     ElMessage.warning("切片尚未加载，无法解读");
     return;
   }
-  aiIsCompare.value = false;
-  aiCompareDataUrls.value = null;
-  aiCompareLabels.value = null;
-  aiImageDataUrl.value = snap;
-  aiContextLabel.value = `${leftExpLabel.value} · ${PLANE_TEXT[plane]} · ${selectedModality.value}`;
-  // 记录当前切面/索引/总切片数，供弹窗内上下切换其它切片
   aiSinglePlane.value = plane;
-  aiSliceIndex.value =
+  const index =
     plane === "axial"
       ? sliceAxial.value
       : plane === "sagittal"
         ? sliceSagittal.value
         : sliceCoronal.value;
-  aiSliceTotal.value = viewer?.totalSlices ?? 0;
-  aiDialogVisible.value = true;
+  assistant.startSliceInterpretation({
+    kind: "image",
+    imageDataUrl: snap,
+    contextLabel: `${leftExpLabel.value} · ${PLANE_TEXT[plane]} · ${selectedModality.value}`,
+    index,
+    sliceTotal: viewer?.totalSlices ?? 0,
+    fetchSliceImage: fetchAiSliceImage,
+  });
 }
 
 /** AI 弹窗内切片切换（单图模式）：按当前叠加设置合成目标切片图像 */
@@ -671,23 +732,22 @@ async function onCompareAiInterpretPair() {
     ElMessage.warning("左/右切片尚未加载完成，无法对比解读");
     return;
   }
-  // 缩图后再进入对话框，避免 32B 模型多图请求载荷过大
+  // 缩图后再进入对话框，避免多图请求载荷过大
   const [l, r] = await Promise.all([
     downscaleDataUrl(left),
     downscaleDataUrl(right),
   ]);
-  aiIsCompare.value = true;
-  aiCompareDataUrls.value = { left: l, right: r };
-  aiCompareLabels.value = {
-    left: `${leftExpLabel.value} · ${comparePlane.value} #${currentSliceIndex.value + 1}`,
-    right: `${rightExpLabel.value} · ${comparePlane.value} #${currentSliceIndex.value + 1}`,
-  };
-  aiImageDataUrl.value = "";
-  aiContextLabel.value = "";
-  // 记录当前切片索引与总切片数，供弹窗内上下切换其它切片
-  aiSliceIndex.value = currentSliceIndex.value;
-  aiSliceTotal.value = compareLeftViewer.value?.totalSlices ?? 0;
-  aiDialogVisible.value = true;
+  assistant.startSliceInterpretation({
+    kind: "compare",
+    compareDataUrls: { left: l, right: r },
+    compareLabels: {
+      left: `${leftExpLabel.value} · ${comparePlane.value} #${currentSliceIndex.value + 1}`,
+      right: `${rightExpLabel.value} · ${comparePlane.value} #${currentSliceIndex.value + 1}`,
+    },
+    index: currentSliceIndex.value,
+    sliceTotal: compareLeftViewer.value?.totalSlices ?? 0,
+    fetchCompareImage: fetchAiCompareImage,
+  });
 }
 const showDiff = ref(true);
 
@@ -1004,7 +1064,9 @@ onMounted(() => {
 
 .panel3d-body {
   position: relative;
-  height: clamp(300px, 40vh, 460px);
+  /* 3D 画布高度：原 300~460px 在桌面屏上模型偏小、视角局促；
+     提高后可完整展示颅骨/肿瘤层次，配合组件内全屏按钮获得更大视野 */
+  height: clamp(380px, 56vh, 640px);
 }
 
 .panel3d-body :deep(.tumor3d-viewer) {
@@ -1046,6 +1108,103 @@ onMounted(() => {
 .viewer-grid :deep(.focused) {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* ===== 切面选择 + 切片快捷解读 ===== */
+.ai-toolbar {
+  flex-wrap: wrap;
+  row-gap: var(--sp-2);
+}
+
+.plane-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--surface-sunk);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-soft);
+}
+
+.plane-picker-label {
+  padding: 0 6px 0 8px;
+  font-size: var(--fs-micro);
+  color: var(--ink-4);
+  letter-spacing: var(--ls-meta);
+}
+
+.plane-pick-btn {
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--r-subtle);
+  background: transparent;
+  color: var(--ink-3);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--t-fast);
+}
+
+.plane-pick-btn:hover {
+  color: var(--accent-ink);
+  background: var(--accent-soft);
+}
+
+.plane-pick-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.ai-primary-cta {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.ai-primary-cta:hover {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  color: #ffffff;
+}
+
+.slice-slot {
+  position: relative;
+  min-width: 0;
+}
+
+.slice-slot.is-active :deep(.slice-viewer) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.slice-ai-chip {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-pill, 999px);
+  background: rgba(250, 248, 244, 0.92);
+  color: var(--accent-ink);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  cursor: pointer;
+  opacity: 0.88;
+  transition: all var(--t-fast);
+}
+
+.slice-ai-chip:hover,
+.slice-ai-chip.active {
+  background: var(--accent);
+  color: #ffffff;
+  opacity: 1;
 }
 
 /* 对比模式 AI 解读工具栏 */

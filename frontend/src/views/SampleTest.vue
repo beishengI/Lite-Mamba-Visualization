@@ -250,6 +250,15 @@
             </el-select>
             <span class="control-sep"></span>
             <el-checkbox v-model="show3d">肿瘤 3D</el-checkbox>
+            <button
+              class="ai-inline-btn"
+              type="button"
+              :disabled="!predictionId"
+              @click="onAiHeaderClick"
+            >
+              <el-icon :size="13"><MagicStick /></el-icon>
+              <span>AI 解读当前切片</span>
+            </button>
           </div>
         </header>
         <div class="section-body">
@@ -269,6 +278,16 @@
                   >{{ sliceAxial + 1 }} / {{ totalSlicesAxial }}</span
                 >
               </div>
+              <button
+                v-if="isCompleted"
+                class="slice-ai-chip"
+                type="button"
+                title="用 AI 解读这张横断面切片"
+                @click.stop="openSliceAssistantFor('axial')"
+              >
+                <el-icon :size="12"><MagicStick /></el-icon>
+                <span>AI 解读</span>
+              </button>
             </div>
             <div
               class="viewer-cell"
@@ -288,6 +307,16 @@
                   >{{ sliceSagittal + 1 }} / {{ totalSlicesSagittal }}</span
                 >
               </div>
+              <button
+                v-if="isCompleted"
+                class="slice-ai-chip"
+                type="button"
+                title="用 AI 解读这张矢状面切片"
+                @click.stop="openSliceAssistantFor('sagittal')"
+              >
+                <el-icon :size="12"><MagicStick /></el-icon>
+                <span>AI 解读</span>
+              </button>
             </div>
             <div
               class="viewer-cell"
@@ -307,6 +336,16 @@
                   >{{ sliceCoronal + 1 }} / {{ totalSlicesCoronal }}</span
                 >
               </div>
+              <button
+                v-if="isCompleted"
+                class="slice-ai-chip"
+                type="button"
+                title="用 AI 解读这张冠状面切片"
+                @click.stop="openSliceAssistantFor('coronal')"
+              >
+                <el-icon :size="12"><MagicStick /></el-icon>
+                <span>AI 解读</span>
+              </button>
             </div>
           </div>
 
@@ -519,7 +558,7 @@
                 <button
                   class="download-btn ai-btn"
                   :disabled="!predictionId"
-                  @click="aiDialogVisible = true"
+                  @click="onAiHeaderClick"
                 >
                   <el-icon :size="14"><MagicStick /></el-icon>
                   <span>AI 解读此切片</span>
@@ -553,14 +592,6 @@
       </article>
     </section>
 
-    <!-- AI 切片解读对话框（Qwen3-VL） -->
-    <AiInterpretDialog
-      v-model="aiDialogVisible"
-      :prediction-id="predictionId"
-      :plane="snapshotPlane"
-      :index="currentSliceIndex(snapshotPlane)"
-      :modality="selectedModality"
-    />
   </div>
 </template>
 
@@ -597,12 +628,13 @@ import AnimatedNumber from "../components/primitives/AnimatedNumber.vue";
 import KineticTitle from "../components/primitives/KineticTitle.vue";
 import LazyChart from "../components/primitives/LazyChart.vue";
 import UploadIllustration from "../components/illustrations/UploadIllustration.vue";
-import AiInterpretDialog from "../components/ai/AiInterpretDialog.vue";
+import { useAssistantStore } from "../stores/assistant";
 import Tumor3DViewer from "../components/viewer/Tumor3DViewer.vue";
 import type { Crosshair3, MeshHeader } from "../api/mesh";
 import { useUiStore } from "../stores/ui";
 
 const uiStore = useUiStore();
+const assistant = useAssistantStore();
 
 /** 5 步工作流（用于 StaggerReveal 渐进浮现） */
 const workflowSteps = [
@@ -745,8 +777,30 @@ const downloading = ref<{ nii: boolean; png: boolean; csv: boolean }>({
 });
 const snapshotPlane = ref<"axial" | "sagittal" | "coronal">("axial");
 
-// ===== AI 解读 =====
-const aiDialogVisible = ref(false);
+// ===== AI 切片解读（打开全局悬浮助手并注入切片上下文）=====
+function openSliceAssistantFor(plane: "axial" | "sagittal" | "coronal") {
+  snapshotPlane.value = plane;
+  openSliceAssistant(plane);
+}
+function onAiHeaderClick() {
+  openSliceAssistant();
+}
+function openSliceAssistant(planeArg?: "axial" | "sagittal" | "coronal") {
+  if (!predictionId.value) return;
+  const plane = planeArg || snapshotPlane.value;
+  const index = currentSliceIndex(plane);
+  const planeText =
+    plane === "axial" ? "横断面" : plane === "sagittal" ? "矢状面" : "冠状面";
+  const srcName = uploadedFileName.value.replace(/\.(nii\.gz|npz)$/i, "");
+  assistant.startSliceInterpretation({
+    kind: "prediction",
+    predictionId: predictionId.value,
+    plane,
+    index,
+    modality: selectedModality.value,
+    contextLabel: `${srcName || "推理结果"} · ${planeText} · ${selectedModality.value} · 切片 #${index + 1}`,
+  });
+}
 
 // ===== 颜色映射（用设计令牌中的肿瘤区域色） =====
 const labelColors: Record<number, [number, number, number]> = {
@@ -2030,6 +2084,58 @@ onBeforeUnmount(() => {
 
 .download-btn:disabled {
   opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* 在线推理页：切片右上角 AI 快捷解读 + 工具栏 AI 按钮 */
+.slice-ai-chip {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: rgba(250, 248, 244, 0.92);
+  color: var(--accent-ink);
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--t-fast);
+}
+
+.slice-ai-chip:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.ai-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--r-soft);
+  background: var(--accent);
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: var(--fs-micro);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--t-fast);
+}
+
+.ai-inline-btn:hover:not(:disabled) {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+}
+
+.ai-inline-btn:disabled {
+  opacity: 0.5;
   cursor: not-allowed;
 }
 

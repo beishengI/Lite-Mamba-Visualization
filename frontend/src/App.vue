@@ -130,6 +130,9 @@
         <el-icon :size="16"><Top /></el-icon>
       </button>
     </transition>
+
+    <!-- 全局悬浮 AI 助手（右下角常驻入口） -->
+    <AiAssistantWidget />
   </div>
 </template>
 
@@ -140,6 +143,7 @@ import { Top } from "@element-plus/icons-vue";
 import TopProgressBar from "./components/primitives/TopProgressBar.vue";
 import BootSplash from "./components/primitives/BootSplash.vue";
 import GrainOverlay from "./components/primitives/GrainOverlay.vue";
+import AiAssistantWidget from "./components/ai/AiAssistantWidget.vue";
 import { useUiStore } from "./stores/ui";
 
 const uiStore = useUiStore();
@@ -479,7 +483,8 @@ onBeforeUnmount(() => {
 .back-top {
   position: fixed;
   right: var(--sp-5);
-  bottom: var(--sp-8);
+  /* 抬高到悬浮 AI 助手入口上方，避免重叠 */
+  bottom: calc(var(--sp-8) + 72px);
   width: 36px;
   height: 36px;
   display: flex;

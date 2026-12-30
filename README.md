@@ -17,6 +17,7 @@
 - [7. Docker 部署](#7-Docker 部署)
 - [8. 常见问题排查](#8-常见问题排查)
 - [9. 开发说明](#9-开发说明)
+- [10. 安全与隐私](#10-安全与隐私)
 
 ---
 
@@ -29,17 +30,23 @@
 | 功能模块 | 说明 |
 |---------|------|
 | 📊 实验对比总览 | 以表格和图表形式对比 E001–E016 各项实验的 Dice、HD95、复杂度、推理效率等指标 |
-| 🧠 病例切片浏览 | 选择任意病例，三视图（轴/冠/矢）逐切片浏览 MRI 影像 |
+| 🧠 病例切片浏览 | 选择任意病例，三视图（轴/冠/矢）逐切片浏览 MRI 影像，支持控制台切片工具栏与快捷键 |
 | 🎨 真实标签叠加 | 在切片上叠加 Ground Truth 与预测标签，支持透明度与模态切换 |
 | 🧪 在线推理 | 上传 `.nii.gz / .npz` 文件，调用训练好的 Lite-Mamba 模型完成在线分割推理，三视图查看结果与体积统计 |
+| 🧊 3D 肿瘤表面 | 基于 LMESH 协议的真实 3D 网格（颅骨/脑组织/WT/TC/ET 分区），支持透明度、MRI 参考面、拖拽剖切、**全屏查看**与网格精度切换；按需渲染，静止时不占用 GPU |
+| 🤖 湖小医 · AI 智能助手 | 右下角常驻的卡通助手（湖北医药学院 VI 官方“湖小医” IP，男生版/女生版可切换）：回答 E001–E016 实验数据追问、解读当前切片（含三视图/对比/在线推理）、语音输入实时转写与回复朗读 |
+| 🎙️ 语音交互 | 麦克风语音输入（16kHz 流式 ASR，边说边出字）与 AI 回复朗读（TTS），文字输入始终保留 |
 | 📤 报告导出 | 所选实验一键导出 CSV / LaTeX / Markdown / PDF 多种格式 |
 | ⭐ 实验收藏与筛选 | 支持按分组筛选、关键字搜索（自动建议）、收藏标记 |
 
 ### 技术栈
 
-- **后端**：FastAPI · SQLite · SQLAlchemy · NumPy · nibabel · ReportLab · WeasyPrint
-- **前端**：Vue 3 · TypeScript · Vite · Element Plus · ECharts · Pinia · Vue Router
+- **后端**：FastAPI · SQLite · SQLAlchemy · NumPy · nibabel · httpx · scikit-image · dashscope（TTS/ASR）· ReportLab · WeasyPrint
+- **前端**：Vue 3 · TypeScript · Vite · Element Plus · ECharts · Three.js · Pinia · Vue Router
+- **AI 能力**：`qwen4-35b-a3b`（OpenAI 兼容云端 API，默认阿里云百炼）· `qwen-audio-3.1-tts-flash`（TTS）· `qwen-audio-3.1-asr-flash / qwen-audio-3.0-asr-flash-streaming`（ASR）· BGE-M3（本地/隧道 Embedding）
 - **部署**：Docker · Nginx
+
+> ⚠️ **数据与研究用途声明**：本平台使用的影像为 **BraTS2023 已预处理研究队列 NIfTI**（经去标识化、配准、去颅骨与 1mm³ 重采样，**不是医院 PACS 原始 DICOM**）。平台用于科研与论文实验展示，AI 输出**不构成临床诊断依据**。
 
 ---
 
@@ -60,17 +67,20 @@
 │   └── requirements.txt
 ├── frontend/           # 前端应用
 │   ├── src/
-│   │   ├── api/        # 接口请求封装
-│   │   ├── components/ # 公共组件
+│   │   ├── api/        # 接口请求封装（含 mesh.ts LMESH 解码、ai.ts）
+│   │   ├── assets/ai/  # 湖小医官方 VI 素材（男女全身像 + 表情包）
+│   │   ├── components/ # 公共组件（viewer/ 切片与 Tumor3DViewer、ai/ 助手与吉祥物）
 │   │   ├── router/     # 路由配置
-│   │   ├── stores/     # Pinia 状态管理
+│   │   ├── stores/     # Pinia 状态管理（含 assistant.ts 助手全局状态）
+│   │   ├── utils/      # voiceRecorder.ts（浏览器录音/流式转写）等
 │   │   └── views/      # 页面视图
 │   ├── package.json
 │   └── vite.config.ts
-├── data/               # 实验数据（BraTS2023 数据集、预测结果）
+├── data/               # 实验数据（BraTS2023 数据集、预测结果、网格缓存）
 ├── context/            # 实验配置、数据划分、labelmap 元信息
 ├── docker/             # Docker 部署配置
 ├── scripts/            # 数据库初始化脚本、API 测试脚本
+├── 项目复盘报告.md      # 工程复盘（含性能/临床实用性审计）
 └── README.md           # 本文件
 ```
 
@@ -203,7 +213,7 @@ INFO:     Started reloader, pid: xxxxx
 
 > 💡 后端 API 文档可访问：http://localhost:8200/docs
 >
-> ⚠️ 后端端口固定为 **8200**：8000/8001 留给 Qwen3-VL / BGE-M3 模型服务的 SSH 隧道映射，不可占用。
+> ⚠️ 后端端口固定为 **8200**：8001 留给 BGE-M3 Embedding 服务的 SSH 隧道映射；8000 为历史 LLM 服务端口，现已停用。两者均不可被后端占用。
 
 **保持此终端窗口打开**，新开一个终端继续下一步。
 
@@ -270,9 +280,33 @@ npm run dev
 
 > ⏱️ 推理时间取决于文件大小和服务器性能，通常需要几秒到几十秒。
 
----
+### 5.5 3D 肿瘤表面（全屏与性能）
 
-## 6. 配置说明
+「三维切片浏览」与「在线推理」页勾选 **肿瘤 3D** 后，会加载真实 3D 表面网格（颅骨、脑组织、WT/TC/ET 肿瘤分区）：
+
+- **区域控制**：右上角面板可逐区显隐与调整透明度（脑外壳可切「实体 / 透视」）；支持 MRI 参考面、沿参考面剖开与拖拽彩色平面剖切，并与三视图滑块双向联动。
+- **全屏查看**：右侧控制面板底部的 **「全屏」** 按钮（或直接按 Esc 退出）将 3D 画面铺满屏幕，便于观察肿瘤与颅骨的空间关系。
+- **网格精度**：左上角信息条「降采样×2」可点击在 **标准 ×2（默认，流畅）** 与 **精细 ×1（更细腻，较吃显卡）** 间切换。
+- **渲染策略**：按需渲染（相机/参数变化时才画一帧），静止时 GPU 空闲；3D 面板滚出视野或页面切到后台时自动暂停。
+
+### 5.6 湖小医 · AI 智能助手
+
+页面右下角常驻 **湖小医** 卡通助手（湖北医药学院 VI 官方吉祥物，面板内可切换 **男生版 / 女生版**）：
+
+- **实验数据问答**：自动读取平台 E001–E016 实验库，可连续追问、对比差值（如“E016 相比 E001 提升了多少？”），多组数据用 Markdown 表格展示。
+- **切片解读**：三视图任一「AI 解读」按钮、在线推理页的「✨ AI 解读当前切片」会打开同一助手面板，顶部显示切片缩略图与翻页器，解读在同一会话中流式输出并可继续追问。
+- **回复朗读**：输入栏「朗读」按钮调用 TTS 播放最新回复。
+- **界面提示**：面板底部固定显示“科研辅助，非诊断依据”。
+
+> 说明：AI 对话能力依赖 `backend/.env` 中的云端 API Key（见 [6.3 AI 能力配置](#63-ai-能力配置可选)），未配置 Key 时 AI 功能会明确提示不可用，不影响其余模块。
+
+### 5.7 语音输入
+
+在 AI 助手输入框点击 **麦克风按钮**：
+
+1. 首次使用需允许浏览器访问麦克风（请使用 Chrome / Edge，并通过 `http://localhost:5173` 等安全上下文访问）；
+2. 开始说话后识别文字会**实时逐字填入输入框**（16kHz 流式 ASR），说完再点一次麦克风结束；
+3. 识别结果会保留在输入框中，可先修改错别字再发送，**文字输入方式始终可用**。
 
 ### 6.1 环境变量文件
 
@@ -296,6 +330,37 @@ cp .env.example .env          # Linux/macOS
 | `DATABASE_URL` | 数据库连接 URL | `sqlite:///./data/visualization.db` |
 
 > 💡 大多数情况下，使用默认值即可正常运行。只有当你的数据存放在非标准路径时才需要修改。
+
+### 6.3 AI 能力配置（可选）
+
+AI 对话、切片解读、语音输入与朗读依赖云端 OpenAI 兼容接口，配置全部位于 `backend/.env`（**不要提交到仓库**）：
+
+| 配置项 | 说明 |
+|--------|------|
+| `LLM_BASE_URL` | LLM 的 OpenAI 兼容端点（默认阿里云百炼兼容模式地址） |
+| `LLM_MODEL` | 模型名（默认 `qwen4-35b-a3b`） |
+| `LLM_ENABLE_THINKING` | 是否启用思考模式（更慢、更耗 token） |
+| `AI_API_KEY` | **模型服务 API Key（密钥）**，仅填写在本地 `.env`，`.env.example` 留空 |
+| `AI_TIMEOUT` | 模型请求超时（秒） |
+| `TTS_BASE_WS_URL` / `TTS_MODEL` / `TTS_VOICE` | 语音合成 WebSocket 端点、模型（`qwen-audio-3.1-tts-flash`）与音色 |
+| `ASR_URL` / `ASR_MODEL` / `ASR_STREAM_MODEL` | 语音识别端点、离线模型（`qwen-audio-3.1-asr-flash`）与流式模型（`qwen-audio-3.0-asr-flash-streaming`） |
+| `EMBEDDING_BASE_URL` | BGE-M3 Embedding 服务地址（默认本机 8001，经 SSH 隧道） |
+
+配置步骤：
+
+```bash
+cd backend
+copy .env.example .env   # Windows；Linux/macOS 用 cp
+# 编辑 .env，把 AI_API_KEY= 后面填上你的 Key
+```
+
+> 🔐 Key 只会由后端读取并随请求发往模型服务，**不会出现在前端代码与响应中**。如果 Key 曾被粘贴到聊天记录、截图或提交历史里，请立即到控制台**轮换/吊销**，再更新 `.env`。
+
+### 6.4 数据形态与使用边界
+
+- 平台影像为 **BraTS2023 已预处理研究队列 NIfTI**（多中心常规临床采集，经去标识化、配准、去颅骨、1 mm³ 重采样），**不接入医院 PACS 原始 DICOM**；
+- 在线推理上传接口接收 `.nii.gz / .npz`，演示病例为预计算研究结果；
+- AI 解读与助手输出均属**科研辅助**，不能作为临床诊断依据；界面已固定标注“科研辅助，非诊断依据”与“已预处理研究队列”口径。
 
 ---
 
@@ -345,9 +410,9 @@ docker-compose down
 **排查步骤**：
 
 ```bash
-# 1. 检查端口是否被占用
-netstat -ano | findstr :8000    # Windows
-# lsof -i :8000                 # Linux/macOS
+# 1. 检查端口是否被占用（后端端口固定为 8200）
+netstat -ano | findstr :8200    # Windows
+# lsof -i :8200                 # Linux/macOS
 
 # 2. 检查依赖是否安装完整
 pip install -r requirements.txt
@@ -357,9 +422,10 @@ python scripts/seed_database.py
 ```
 
 **常见原因**：
-- 端口 8000 被占用 → 换一个端口：`uvicorn main:app --port 8001`
+- 端口 8200 被占用 → 结束占用进程，或临时改用其他端口（如 `uvicorn main:app --port 8202`，同时修改前端代理目标）；**不要**使用 8000/8001（分别留给已停用的 LLM 端口与 BGE-M3 隧道）
 - 缺少 Python 依赖 → 重新执行 `pip install -r requirements.txt`
 - 数据库未初始化 → 执行 `python scripts/seed_database.py`
+- AI 功能报错 `AiUpstreamError` / 401 / 403 → 检查 `backend/.env` 的 `AI_API_KEY` 是否有效、额度是否充足、`LLM_BASE_URL` 是否可访问
 
 ### 8.2 前端页面空白
 
@@ -446,6 +512,52 @@ npm run build
 # 运行 API 测试脚本
 python scripts/test_api.py
 ```
+
+### 9.5 前端质量门禁
+
+```bash
+cd frontend
+npm run build     # = vue-tsc -b && vite build，类型检查不通过视为失败
+```
+
+---
+
+## 10. 安全与隐私
+
+### 10.1 密钥与本地敏感文件（不入库）
+
+以下内容已写入 `.gitignore`，**切勿强制提交**：
+
+| 路径 | 内容 | 说明 |
+|------|------|------|
+| `backend/.env` | 云端模型 API Key、端点等环境变量 | 唯一允许保存真实 Key 的位置；模板见 `backend/.env.example`（Key 留空） |
+| `Agent/API_KEY.md`、`Agent/test.jpg` | HPC 隧道 Key、测试图片 | 仅本地参考 |
+| `qwen3-VL-32B.txt` | HPC 集群地址/账号/隧道笔记 | 含集群信息，已停止跟踪，本地保留 |
+| `data/`、`context/`、`backend/data/*.db` | 数据集、数据库、预测与缓存 | 体积大或含研究数据，不入库 |
+| `_diag_*.py`、`node-v*.tar.*`、`*.pdf`（根目录参考论文） | 临时诊断脚本与下载物 | 不入库 |
+| `.workbuddy/` | 本地工作记录 | 不入库 |
+
+### 10.2 提交前自检清单
+
+```bash
+# 1. 确认待提交清单中没有 .env / 密钥文件
+git status --short
+# 2. 扫描暂存区是否含明文 Key（应无输出）
+git diff --cached | grep -nE "sk-ws-|sk-[A-Za-z0-9]{16,}|DASHSCOPE_API_KEY=.*[A-Za-z0-9]"
+# 3. 确认 .env 被忽略
+git check-ignore -v backend/.env
+```
+
+### 10.3 若密钥疑似泄漏
+
+1. **先轮换**：到云控制台吊销/重建 API Key（这是唯一彻底有效的操作）；
+2. 更新本地 `backend/.env` 的 `AI_API_KEY` 并重启后端，无需改代码；
+3. 若已进入 git 历史：普通 commit 无法清除历史记录，需要评估后用专用工具改写历史并通知协作者（谨慎操作）；本项目已将 `qwen3-VL-32B.txt` 移出跟踪，如历史中仍含集群地址/账号，建议一并评估清理。
+
+### 10.4 研究数据与临床边界
+
+- 平台仅演示 **已预处理研究队列（BraTS2023）**，不含真实患者原始 DICOM 与可识别信息；
+- 上传推理的临时文件写入 `TEMP_PREDICTION_DIR`；如需对外部署，请补最小鉴权、审计日志、临时文件过期清理，并保持“科研辅助，非诊断依据”的显著声明（详见 `项目复盘报告.md` 第十一～十四章）。
 
 ---
 

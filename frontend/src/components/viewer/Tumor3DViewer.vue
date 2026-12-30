@@ -1,5 +1,11 @@
 <template>
-  <div class="tumor3d-viewer" :class="{ focused: isFocused }" @mouseenter="isFocused = true" @mouseleave="isFocused = false">
+  <div
+    ref="rootRef"
+    class="tumor3d-viewer"
+    :class="{ focused: isFocused, 'is-fullscreen': isFullscreen }"
+    @mouseenter="isFocused = true"
+    @mouseleave="isFocused = false"
+  >
     <canvas v-show="ready" ref="canvasRef" />
 
     <!-- 加载浮层 -->
@@ -20,10 +26,17 @@
       <span>该病例无可见肿瘤标签</span>
     </div>
 
-    <!-- 左上角信息条 -->
+    <!-- 左上角信息条（网格精度按钮可点击切换：标准=更快更流畅，精细=更高面数） -->
     <div v-if="ready && !emptyVolume" class="t3d-info-bar">
       <span>3D 立体模型</span>
-      <span class="mono">降采样×{{ header?.downsample ?? 2 }}</span>
+      <button
+        type="button"
+        class="t3d-quality-btn mono"
+        :title="meshQuality === 'fine' ? '当前：精细网格，点击切回标准（更流畅）' : '当前：标准网格，点击切换精细（更清晰、较吃显卡）'"
+        @click.stop="toggleQuality"
+      >
+        降采样×{{ header?.downsample ?? 2 }}
+      </button>
     </div>
 
     <!-- 区域控制 -->
@@ -59,7 +72,21 @@
         <input v-model="sectionEnabled" type="checkbox" class="region-check" />
         <span class="section-text">沿参考面剖开</span>
       </label>
-      <button class="reset-btn" title="回到默认视角" @click.stop="resetCamera">⌖ 重置视角</button>
+      <div class="controls-actions">
+        <button class="reset-btn" type="button" title="回到默认视角" @click.stop="resetCamera">
+          <el-icon :size="12"><Aim /></el-icon>
+          <span>重置视角</span>
+        </button>
+        <button
+          class="reset-btn"
+          type="button"
+          :title="isFullscreen ? '退出全屏 (Esc)' : '全屏查看 3D 模型'"
+          @click.stop="toggleFullscreen"
+        >
+          <el-icon :size="12"><FullScreen /></el-icon>
+          <span>{{ isFullscreen ? '退出全屏' : '全屏' }}</span>
+        </button>
+      </div>
     </div>
 
     <div v-if="ready && !emptyVolume && isFocused" class="t3d-hint">
@@ -70,9 +97,10 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
-import { InfoFilled, Loading, WarningFilled } from '@element-plus/icons-vue'
+import { Aim, FullScreen, InfoFilled, Loading, WarningFilled } from '@element-plus/icons-vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import {
   fetchCaseMesh,
   fetchPredictionMesh,
@@ -104,6 +132,7 @@ const emit = defineEmits<{
 }>()
 
 // ===== UI 状态 =====
+const rootRef = ref<HTMLDivElement | null>(null)
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 const loading = ref(false)
 const error = ref('')
@@ -113,6 +142,17 @@ const emptyVolume = ref(false)
 const header = shallowRef<MeshHeader | null>(null)
 const ready = computed(() => !!header.value && !loading.value && !error.value)
 const progressText = ref('正在生成 3D 网格...')
+/** 全屏状态（Fullscreen API on 根元素；退出有 fullscreenchange 事件兜底） */
+const isFullscreen = ref(false)
+/**
+ * 网格精度：standard=降采样×2（约 5.8 万顶点，加载 ~2s、渲染轻，默认）；
+ * fine=降采样×1（约 33.5 万顶点，更细腻但更吃显卡，可在信息条切换）。
+ * 之前默认 ×1 导致低配显卡明显掉帧，性能与画质改为用户可选。
+ */
+const meshQuality = ref<'standard' | 'fine'>('standard')
+function downsampleOf(q: 'standard' | 'fine'): number {
+  return q === 'fine' ? 1 : 2
+}
 // MRI 参考面默认关闭：带纹理的参考面近乎不透明，会像刀面一样把立体模型
 // “切开”遮挡一半（视觉上误以为模型缺失）；需要时手动勾选叠加。
 const showMri = ref(false)
@@ -143,8 +183,69 @@ let camera: THREE.PerspectiveCamera | null = null
 let controls: OrbitControls | null = null
 let tumorGroup: THREE.Group | null = null
 let resizeObserver: ResizeObserver | null = null
+let intersectionObserver: IntersectionObserver | null = null
 let frameId = 0
 let loadSeq = 0
+
+// ===== 按需渲染状态 =====
+// 旧实现每帧无条件 render：静止时也以 60fps 全屏重绘（PBR+透明双面+多光照），
+// 集成显卡上 GPU 持续满载导致页面整体卡顿（连 2D 切片翻页都拖慢）。
+// 现在只有相机变化（OrbitControls change 事件）、网格/材质/尺寸变更时才渲染一帧。
+let needsRender = false
+/** 组件可见且页面在前台时才跑渲染循环 */
+let active = false
+let inViewport = true
+
+function requestRender() {
+  needsRender = true
+  if (active) startLoop()
+}
+
+function startLoop() {
+  if (frameId || !active) return
+  frameId = requestAnimationFrame(loop)
+}
+
+function stopLoop() {
+  if (frameId) {
+    cancelAnimationFrame(frameId)
+    frameId = 0
+  }
+}
+
+function loop() {
+  if (!active || !renderer || !scene || !camera) {
+    frameId = 0
+    return
+  }
+  const hadPending = needsRender
+  // update() 开销很小：仅做相机数学更新；只有相机真的变化时才派发 change → needsRender
+  controls?.update()
+  if (needsRender) {
+    needsRender = false
+    renderer.render(scene, camera)
+  }
+  // 本帧有渲染或有新变化（含阻尼惯性）才继续下一帧；静止后自动停循环，GPU 空闲
+  if (needsRender || hadPending) {
+    frameId = requestAnimationFrame(loop)
+  } else {
+    frameId = 0
+  }
+}
+
+function setActive(v: boolean) {
+  if (active === v) return
+  active = v
+  if (v) {
+    requestRender()
+  } else {
+    stopLoop()
+  }
+}
+
+function onVisibilityChange() {
+  setActive(!document.hidden && inViewport)
+}
 
 // 裁剪平面固定三枚（世界坐标系，几何体不整体平移），材质只引用同一数组实例。
 // 法向取负轴方向：保留 signed distance = n·p + c ≥ 0，即保留索引 ≤ crosshair 的低侧。
@@ -170,15 +271,55 @@ const HANDLE_COLOR: Record<AxisName, number> = {
 function initScene() {
   const canvas = canvasRef.value!
   try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+      stencil: false,
+    })
   } catch {
     webglSupported.value = false
     return
   }
   renderer.localClippingEnabled = true
+  // 电影级色调映射 + sRGB 输出：让组织材质有体积感和真实高光
+  renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.05
+  // 限制 DPR 上限 1.5：2 时像素量是 1.5 的 1.78 倍，对 PBR 透明叠层代价过高
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5))
 
   scene = new THREE.Scene()
-  scene.background = new THREE.Color(0xf5f4f0)
+  // 柔和工作室径向渐变背景，替代死板的纯色底
+  try {
+    const bg = document.createElement('canvas')
+    bg.width = bg.height = 512
+    const ctx = bg.getContext('2d')
+    if (ctx) {
+      const grad = ctx.createRadialGradient(256, 210, 30, 256, 256, 390)
+      grad.addColorStop(0, '#fcfbf8')
+      grad.addColorStop(0.62, '#f1eee7')
+      grad.addColorStop(1, '#e2ded4')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, 512, 512)
+      const bgTex = new THREE.CanvasTexture(bg)
+      bgTex.colorSpace = THREE.SRGBColorSpace
+      scene.background = bgTex
+    } else {
+      scene.background = new THREE.Color(0xf4f1ea)
+    }
+  } catch {
+    scene.background = new THREE.Color(0xf4f1ea)
+  }
+
+  // 柔光箱环境反射：PBR 材质的高光与暗部层次主要来自这里
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    pmrem.dispose()
+  } catch {
+    /* 环境贴图失败时保留基础光照 */
+  }
 
   camera = new THREE.PerspectiveCamera(42, 1, 1, 4000)
   camera.position.set(260, 200, 320)
@@ -187,22 +328,28 @@ function initScene() {
   controls.enableDamping = true
   controls.dampingFactor = 0.08
   controls.maxDistance = 1500
+  // 相机被用户操作/阻尼惯性改变时，调度一帧渲染
+  controls.addEventListener('change', requestRender)
 
-  // 亮度以“外壳呈实心、顶部不过曝”为准：旧值 2.6/1.9/0.7 会把浅色外壳顶部
-  // 打成纯白并入背景色，视觉上像模型被削平；几何完整后无需强光补偿。
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 1.15))
-  // 主光抬高偏后：颅顶曲面法线朝上，俯视视角下需要更强的顶向照明才不至于淡出
-  const key = new THREE.DirectionalLight(0xffffff, 1.25)
-  key.position.set(300, 420, 260)
+  // 三点布光：暖主光 + 冷补光 + 轮廓光，避免模型像灰泥块
+  scene.add(new THREE.HemisphereLight(0xfff8ee, 0x6f7d7a, 0.55))
+  const key = new THREE.DirectionalLight(0xfff3e2, 2.2)
+  key.position.set(340, 460, 300)
   scene.add(key)
-  const fill = new THREE.DirectionalLight(0xffffff, 0.45)
-  fill.position.set(-260, -160, -220)
+  const fill = new THREE.DirectionalLight(0xcfe0ff, 0.8)
+  fill.position.set(-360, 120, 240)
   scene.add(fill)
+  const rim = new THREE.DirectionalLight(0xffffff, 1.15)
+  rim.position.set(-220, 280, -380)
+  scene.add(rim)
 
   tumorGroup = new THREE.Group()
   scene.add(tumorGroup)
 
-  resizeObserver = new ResizeObserver(resize)
+  resizeObserver = new ResizeObserver(() => {
+    resize()
+    requestRender()
+  })
   resizeObserver.observe(canvas.parentElement!)
   resize()
 }
@@ -217,12 +364,6 @@ function resize() {
   camera.updateProjectionMatrix()
 }
 
-function animate() {
-  frameId = requestAnimationFrame(animate)
-  controls?.update()
-  renderer?.render(scene!, camera!)
-}
-
 // ===== 数据加载与网格构建 =====
 async function loadMesh() {
   const seq = ++loadSeq
@@ -233,14 +374,19 @@ async function loadMesh() {
   error.value = ''
   emptyVolume.value = false
   loading.value = true
-  progressText.value = firstLoad ? '后端正在提取肿瘤表面（首次较慢）...' : '切换病例...'
+  progressText.value = firstLoad
+    ? meshQuality.value === 'fine'
+      ? '后端正在提取精细表面（首次约 8 秒）...'
+      : '后端正在提取 3D 表面（首次约 2 秒）...'
+    : '正在切换网格精度...'
   invalidateSliceTextures()
 
   try {
+    const ds = downsampleOf(meshQuality.value)
     const buffer =
       props.source === 'case'
-        ? await fetchCaseMesh(props.caseId!, props.expId!)
-        : await fetchPredictionMesh(props.predictionId!)
+        ? await fetchCaseMesh(props.caseId!, props.expId!, ds)
+        : await fetchPredictionMesh(props.predictionId!, ds)
     if (seq !== loadSeq) return
 
     const parsed = parseMeshPayload(buffer)
@@ -273,12 +419,38 @@ function applyTumorDepthTest() {
   for (const child of tumorGroup.children) {
     const mesh = child as THREE.Mesh
     const key =
-      mesh.material instanceof THREE.MeshPhongMaterial
+      mesh.material instanceof THREE.MeshStandardMaterial
         ? ((mesh.material as any).userData?.structureKey as RegionKey | undefined)
         : undefined
     if (!key || key === 'brain' || key === 'skull') continue
-    ;(mesh.material as THREE.MeshPhongMaterial).depthTest = !solid
+    ;(mesh.material as THREE.MeshStandardMaterial).depthTest = !solid
   }
+}
+
+/** 用多频正弦噪声 + 法线朝向给脑表面生成顶点色：模拟脑回明暗与组织斑驳，避免“灰泥块”观感 */
+function buildBrainVertexColors(positions: Float32Array, normals: Float32Array): Float32Array {
+  const count = positions.length / 3
+  const out = new Float32Array(count * 3)
+  const cDeep = new THREE.Color(0xb69b92)
+  const cMid = new THREE.Color(0xd9c2b9)
+  const cLight = new THREE.Color(0xf2e5de)
+  const tmp = new THREE.Color()
+  for (let i = 0; i < count; i++) {
+    const x = positions[i * 3]
+    const y = positions[i * 3 + 1]
+    const z = positions[i * 3 + 2]
+    const n1 = Math.sin(x * 0.052 + Math.sin(y * 0.041) * 1.7) * Math.cos(z * 0.047 + y * 0.013)
+    const n2 = Math.sin(x * 0.13 + z * 0.11) * Math.sin(y * 0.15 + 1.3)
+    const up = (normals[i * 3 + 1] || 0) * 0.5 + 0.5
+    let t = 0.5 + n1 * 0.26 + n2 * 0.12 + (up - 0.5) * 0.28
+    t = Math.max(0, Math.min(1, t))
+    if (t < 0.5) tmp.copy(cDeep).lerp(cMid, t * 2)
+    else tmp.copy(cMid).lerp(cLight, (t - 0.5) * 2)
+    out[i * 3] = tmp.r
+    out[i * 3 + 1] = tmp.g
+    out[i * 3 + 2] = tmp.b
+  }
+  return out
 }
 
 function rebuild(parsed: ReturnType<typeof parseMeshPayload>) {
@@ -301,13 +473,13 @@ function rebuild(parsed: ReturnType<typeof parseMeshPayload>) {
       opacity: old
         ? old.opacity
         : meta.key === 'wt'
-          ? 0.3
+          ? 0.26
           : meta.key === 'tc'
-            ? 0.55
+            ? 0.5
             : meta.key === 'et'
-              ? 0.95
+              ? 0.96
               : meta.key === 'skull'
-                ? 0.85
+                ? 0.5
                 : BRAIN_OPACITY[brainMode.value],
     })
   }
@@ -329,10 +501,26 @@ function rebuild(parsed: ReturnType<typeof parseMeshPayload>) {
 
     const isBrain = key === 'brain'
     const isSkull = key === 'skull'
-    const material = new THREE.MeshPhongMaterial({
-      color: st.color,
-      shininess: isBrain ? 46 : 26,
-      specular: isBrain ? new THREE.Color(0x333333) : new THREE.Color(0x111111),
+    const isTumor = !isBrain && !isSkull
+
+    if (isBrain) {
+      geometry.setAttribute(
+        'color',
+        new THREE.BufferAttribute(buildBrainVertexColors(geo.positions, geo.normals), 3),
+      )
+    }
+
+    // 材质从 MeshPhysicalMaterial（clearcoat/sheen）换为 MeshStandardMaterial：
+    // 物理清漆与绒面 shader 在集成显卡上开销显著，而 300~640px 画布几乎看不出差别；
+    // 环境反射 + 顶点色 + 三点布光仍保留层次感
+    const material = new THREE.MeshStandardMaterial({
+      color: isBrain ? 0xffffff : isSkull ? 0xe9dfcf : st.color,
+      vertexColors: isBrain,
+      roughness: isBrain ? 0.6 : isSkull ? 0.8 : 0.36,
+      metalness: 0.0,
+      envMapIntensity: isBrain ? 0.55 : isSkull ? 0.65 : 0.72,
+      emissive: isTumor ? new THREE.Color(st.color).multiplyScalar(0.12) : new THREE.Color(0x000000),
+      emissiveIntensity: isTumor ? 0.45 : 0,
       side: THREE.DoubleSide,
       transparent: isSkull ? st.opacity < 1 : isBrain ? brainMode.value === 'xray' : st.opacity < 1,
       opacity: isSkull ? st.opacity : isBrain ? BRAIN_OPACITY[brainMode.value] : st.opacity,
@@ -359,6 +547,7 @@ function rebuild(parsed: ReturnType<typeof parseMeshPayload>) {
   buildClipHandles()
   syncCrosshairToScene()
   resetCamera()
+  requestRender()
 }
 
 function clearTumorGroup() {
@@ -435,17 +624,17 @@ function buildClipHandles() {
     const mat = new THREE.MeshBasicMaterial({
       color: HANDLE_COLOR[axis],
       transparent: true,
-      opacity: showMri.value ? 0.08 : 0.06,
+      opacity: showMri.value ? 0.055 : 0.035,
       side: THREE.DoubleSide,
       depthWrite: false,
     })
     const handle = new THREE.Mesh(geo, mat)
     handle.userData.clipAxis = axis
-    // 彩色边框增强可视性（子节点随几何重建一起刷新）
+    // 彩色边框增强可视性（子节点随几何重建一起刷新）；降低存在感，避免抢主体
     handle.add(
       new THREE.LineSegments(
         new THREE.EdgesGeometry(geo),
-        new THREE.LineBasicMaterial({ color: HANDLE_COLOR[axis], transparent: true, opacity: 0.4 }),
+        new THREE.LineBasicMaterial({ color: HANDLE_COLOR[axis], transparent: true, opacity: 0.28 }),
       ),
     )
     tumorGroup!.add(handle)
@@ -490,7 +679,7 @@ function syncCrosshairToScene() {
     mesh.add(
       new THREE.LineSegments(
         new THREE.EdgesGeometry(mesh.geometry),
-        new THREE.LineBasicMaterial({ color: HANDLE_COLOR[axis], transparent: true, opacity: 0.4 }),
+        new THREE.LineBasicMaterial({ color: HANDLE_COLOR[axis], transparent: true, opacity: 0.28 }),
       ),
     )
   }
@@ -504,14 +693,14 @@ watch(
     for (const child of tumorGroup.children) {
       const mesh = child as THREE.Mesh
       const key =
-        mesh.material instanceof THREE.MeshPhongMaterial
+        mesh.material instanceof THREE.MeshStandardMaterial
           ? ((mesh.material as any).userData?.structureKey as RegionKey | undefined)
           : undefined
       if (!key) continue
       const st = structures.find((s) => s.key === key)
       if (!st) continue
       mesh.visible = st.visible
-      const mat = mesh.material as THREE.MeshPhongMaterial
+      const mat = mesh.material as THREE.MeshStandardMaterial
       if (key === 'brain') {
         mat.opacity = BRAIN_OPACITY[brainMode.value]
         mat.transparent = brainMode.value === 'xray'
@@ -531,6 +720,7 @@ watch(
     // 同时保障颅骨/脑壳不被视锥裁剪
     applyTumorDepthTest()
     ensureCameraFits()
+    requestRender()
   },
   { deep: true },
 )
@@ -541,7 +731,7 @@ watch(brainMode, () => {
   if (st) st.opacity = BRAIN_OPACITY[brainMode.value]
   applyTumorDepthTest()
   ensureCameraFits()
-  renderer?.render(scene!, camera!)
+  requestRender()
 })
 
 watch(
@@ -549,6 +739,7 @@ watch(
   () => {
     syncCrosshairToScene()
     scheduleSliceTextureRefresh()
+    requestRender()
   },
 )
 
@@ -556,11 +747,13 @@ watch(
 // 模型会保持被切掉的状态，视觉上误以为“模型不完整”
 watch(sectionEnabled, () => {
   syncCrosshairToScene()
+  requestRender()
 })
 
 watch(showMri, () => {
   if (showMri.value) refreshAllSliceTextures()
   else applyNoMaps()
+  requestRender()
 })
 
 watch(
@@ -595,10 +788,11 @@ function applyNoMaps() {
     if (mat.map) {
       mat.map.dispose()
       mat.map = null
-      mat.opacity = 0.06
+      mat.opacity = 0.035
       mat.needsUpdate = true
     }
   }
+  requestRender()
 }
 
 function scheduleSliceTextureRefresh() {
@@ -683,6 +877,7 @@ function applyMapToHandle(axis: AxisName, canvas: HTMLCanvasElement, index: numb
   mat.opacity = 0.82
   mat.needsUpdate = true
   sliceTextures.set(axis, tex)
+  requestRender()
 }
 
 // ===== 手柄拖拽 → 回写 crosshair =====
@@ -773,7 +968,7 @@ function visibleBox(): THREE.Box3 {
     const mesh = child as THREE.Mesh
     const mat = mesh.material as THREE.Material | undefined
     // 只统计可见的实体网格（Phong 材质），跳过参考面手柄（Basic 材质）
-    if (!mat || mat.type !== 'MeshPhongMaterial') continue
+    if (!mat || !(mesh.material instanceof THREE.MeshStandardMaterial)) continue
     if (!mesh.visible) continue
     mesh.geometry.computeBoundingBox()
     box.union(mesh.geometry.boundingBox!)
@@ -811,11 +1006,56 @@ function ensureCameraFits() {
   camera.updateProjectionMatrix()
 }
 
+// ===== 全屏（Fullscreen API，作用于组件根元素）=====
+async function toggleFullscreen() {
+  const el = rootRef.value
+  if (!el) return
+  try {
+    if (document.fullscreenElement === el) {
+      await document.exitFullscreen()
+    } else {
+      await el.requestFullscreen()
+    }
+  } catch {
+    /* 浏览器/浏览器策略拒绝全屏时静默，不影响常规使用 */
+  }
+}
+
+function onFullscreenChange() {
+  isFullscreen.value = document.fullscreenElement === rootRef.value
+  // 进入/退出全屏后容器尺寸变化（ResizeObserver 也会兜底），重置一次视口比例并重绘
+  resize()
+  requestRender()
+}
+
+// ===== 网格精度切换（标准 ×2 ↔ 精细 ×1）=====
+function toggleQuality() {
+  if (loading.value) return
+  meshQuality.value = meshQuality.value === 'fine' ? 'standard' : 'fine'
+  loadMesh()
+}
+
 // ===== 生命周期 =====
 onMounted(() => {
   initScene()
   if (!webglSupported.value) return
-  animate()
+  document.addEventListener('fullscreenchange', onFullscreenChange)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  // 元素在视口内才渲染：3D 面板滚出 main-area 滚动区时暂停循环，避免无谓占用 GPU
+  if (typeof IntersectionObserver !== 'undefined' && rootRef.value) {
+    intersectionObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1]
+        inViewport = entry ? entry.isIntersecting : true
+        onVisibilityChange()
+      },
+      { rootMargin: '80px' },
+    )
+    intersectionObserver.observe(rootRef.value)
+  }
+  inViewport = true
+  // 可见性与页面前后台共同决定循环开关
+  setActive(!document.hidden && inViewport)
   const canvas = canvasRef.value
   if (!canvas) return
   canvas.addEventListener('pointerdown', onPointerDown)
@@ -826,8 +1066,12 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  cancelAnimationFrame(frameId)
+  stopLoop()
   resizeObserver?.disconnect()
+  intersectionObserver?.disconnect()
+  document.removeEventListener('fullscreenchange', onFullscreenChange)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  controls?.removeEventListener('change', requestRender)
   const canvas = canvasRef.value
   canvas?.removeEventListener('pointerdown', onPointerDown)
   canvas?.removeEventListener('pointermove', onPointerMove)
@@ -836,6 +1080,9 @@ onBeforeUnmount(() => {
   for (const t of sliceTextures.values()) t.dispose()
   sliceTextures.clear()
   sliceCanvasCache.clear()
+  if (document.fullscreenElement === rootRef.value) {
+    void document.exitFullscreen?.().catch(() => {})
+  }
   clearTumorGroup()
   controls?.dispose()
   renderer?.dispose()
@@ -866,6 +1113,41 @@ watch(
 .tumor3d-viewer.focused {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* 全屏：脱离页面高度约束，铺满整个屏幕；控件与提示按全屏画布重新布局 */
+.tumor3d-viewer:fullscreen,
+.tumor3d-viewer.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  aspect-ratio: auto;
+  border: none;
+  border-radius: 0;
+  background: #f4f1ea;
+  z-index: 9999;
+}
+
+.tumor3d-viewer:fullscreen .t3d-controls,
+.tumor3d-viewer.is-fullscreen .t3d-controls {
+  top: 16px;
+  right: 16px;
+  gap: 6px;
+  padding: 12px 14px;
+}
+
+.tumor3d-viewer:fullscreen .t3d-info-bar,
+.tumor3d-viewer.is-fullscreen .t3d-info-bar {
+  top: 16px;
+  left: 16px;
+}
+
+.tumor3d-viewer:fullscreen .t3d-hint,
+.tumor3d-viewer.is-fullscreen .t3d-hint {
+  bottom: 18px;
+  font-size: 13px;
+  padding: 5px 16px;
 }
 
 .tumor3d-viewer canvas {
@@ -913,6 +1195,24 @@ watch(
 .mono {
   font-family: var(--font-mono);
   opacity: 0.85;
+}
+
+/* 网格精度切换按钮（嵌在信息条内，信息条本身不接收指针事件） */
+.t3d-quality-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: inherit;
+  font-size: var(--fs-micro);
+  line-height: 1.5;
+}
+
+.t3d-quality-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.7);
 }
 
 .t3d-controls {
@@ -974,15 +1274,24 @@ watch(
   color: var(--ink-2);
 }
 
-.reset-btn {
+.controls-actions {
+  display: flex;
+  gap: var(--sp-1);
   margin-top: var(--sp-1);
-  padding: 3px 6px;
+}
+
+.reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
   font-size: var(--fs-micro);
   border: 1px solid var(--rule);
   border-radius: var(--r-subtle);
   background: #fff;
   color: var(--ink-2);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .reset-btn:hover {

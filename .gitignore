@@ -32,9 +32,16 @@ data/thumbnail_cache/
 backend/.env
 .zcode/
 .trae/
+.workbuddy/
 Agent/API_KEY.md
 Agent/test.jpg
 Agent/qwen3-VL-32B.txt
+# HPC 集群部署/隧道笔记含内网地址与账号，仅本地保留，不入库
+qwen3-VL-32B.txt
+# 根目录临时诊断脚本与手工下载的运行时包
+_diag_*.py
+node-v*.tar.*
+通用大型语言模型在医学基准测试中优于专门的临床人工智能工具.pdf
 
 # =============================================================================
 # 实验数据目录（仅保留实验配置，排除模型 checkpoint 和输出）

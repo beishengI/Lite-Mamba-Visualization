@@ -176,7 +176,7 @@ class PredictionSliceResponse(BaseModel):
     mri: list = []  # 2D list (MRI 底图，归一化后 0-255)
 
 
-# ===== AI 网关（Qwen3-VL / BGE-M3 代理）=====
+# ===== AI 网关（qwen4-35b-a3b / BGE-M3 / TTS 代理）=====
 class AiChatMessage(BaseModel):
     role: str  # system / user / assistant
     content: Union[str, list]  # 文本或多模态内容列表
@@ -227,6 +227,17 @@ class InterpretSliceResponse(BaseModel):
 class ExperimentSearchRequest(BaseModel):
     query: str
     top_k: int = 5
+
+
+class AiTtsRequest(BaseModel):
+    text: str  # 待朗读文本（自动截断至 600 字，避免单次合成过长）
+    voice: Optional[str] = None  # 可选音色，默认取 settings.TTS_VOICE
+
+
+class AiAsrResponse(BaseModel):
+    text: str  # 识别文本
+    duration_ms: int = 0  # 音频时长（毫秒）
+    model: str  # 使用的 ASR 模型
 
 
 class ExperimentSearchItem(BaseModel):

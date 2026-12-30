@@ -39,5 +39,5 @@ async def health_check():
 
 
 if __name__ == "__main__":
-    # 注意：端口不能用 8000/8001，会与 Qwen3-VL / BGE-M3 隧道映射冲突
+    # 注意：端口不能用 8000/8001，会与 BGE-M3 等本地模型服务隧道映射冲突（LLM 已改走云端 API）
     uvicorn.run("main:app", host="0.0.0.0", port=8200, reload=True)

@@ -1,6 +1,7 @@
 """AI 网关 API 端点
 
-代理 Qwen3-VL-32B（Chat）与 BGE-M3（Embeddings）模型服务，
+代理 qwen4-35b-a3b（Chat，API Key 云端访问）、BGE-M3（Embeddings）与
+qwen-audio-3.1-tts-flash（TTS）模型服务，
 并提供基于推理结果切片的"AI 解读"与实验记录语义检索能力。
 """
 
@@ -8,13 +9,15 @@ import asyncio
 import base64
 import hashlib
 import json
+import logging
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.predict import _load_prediction_volume, render_prediction_snapshot
+from app.core.config import settings
 from app.core.database import get_db
 from app.schemas.schemas import (
     AiChatRequest,
@@ -27,11 +30,14 @@ from app.schemas.schemas import (
     ExperimentWithMetric,
     InterpretSliceRequest,
     InterpretSliceResponse,
+    AiTtsRequest,
+    AiAsrResponse,
 )
 from app.services import experiment_service
 from app.services.ai_service import AiUpstreamError, ai_service
 
 router = APIRouter(prefix="/api/ai", tags=["ai"])
+logger = logging.getLogger(__name__)
 
 # 切片解读系统提示词（BraTS 分割标签语义）
 _INTERPRET_SYSTEM_PROMPT = (
@@ -112,7 +118,7 @@ async def ai_embeddings(req: AiEmbedRequest):
 
 @router.post("/interpret-slice")
 async def interpret_slice(req: InterpretSliceRequest):
-    """AI 解读推理结果切片：渲染 MRI+分割叠加快照，交给 Qwen3-VL 流式解读
+    """AI 解读推理结果切片：渲染 MRI+分割叠加快照，交给 qwen4-35b-a3b 流式解读
 
     始终返回 SSE 流：
     - event=meta: 快照影像 + 总切片数（一次性）
@@ -266,3 +272,186 @@ async def search_experiments(
             )
         )
     return ExperimentSearchResponse(query=query, items=items)
+
+
+@router.post("/tts")
+async def ai_tts(req: AiTtsRequest):
+    """文本转语音（qwen-audio-3.1-tts-flash），返回 mp3 音频流
+
+    供 AI 解读结果"朗读"使用；文本截断至 600 字控制合成时长与费用。
+    """
+    text = (req.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="text 不能为空")
+    try:
+        audio = await ai_service.synthesize(text[:600], voice=req.voice)
+    except AiUpstreamError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+    return Response(
+        content=audio,
+        media_type="audio/mpeg",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/asr", response_model=AiAsrResponse)
+async def ai_asr(file: UploadFile = File(...)):
+    """语音识别（qwen-audio-3.1-asr-flash）：音频文件 → 中文转写文本
+
+    前端录音后以 wav 文件上传；支持 wav / mp3 / ogg(opus) 扩展名。
+    内置医学影像热词（增强肿瘤、瘤周水肿等）提升专业词识别率。
+    """
+    filename = (file.filename or "audio.wav").lower()
+    if filename.endswith(".mp3"):
+        fmt = "mp3"
+    elif filename.endswith((".ogg", ".opus")):
+        fmt = "opus"
+    else:
+        fmt = "wav"
+    audio = await file.read()
+    if not audio:
+        raise HTTPException(status_code=400, detail="音频文件为空")
+    try:
+        result = await ai_service.transcribe(audio, fmt=fmt)
+    except AiUpstreamError as e:
+        raise HTTPException(status_code=e.status_code, detail=str(e))
+    return AiAsrResponse(**result)
+
+
+@router.websocket("/asr/stream")
+async def ai_asr_stream(ws: WebSocket):
+    """流式语音识别（qwen-audio-3.0-asr-flash-streaming）：边说边出字
+
+    协议：
+    - 客户端 → 服务端：二进制帧（16kHz 单声道 16-bit PCM 小端），结束时发文本 `stop`
+    - 服务端 → 客户端：
+      {"type":"partial","text":"已累积文本","sentence_end":false,"sentence_id":1}
+      {"type":"done","text":"最终完整文本"}
+      {"type":"error","message":"..."}
+    """
+    await ws.accept()
+    try:
+        import dashscope
+        from dashscope.audio.asr import Recognition, RecognitionCallback
+    except Exception as e:  # noqa: BLE001
+        await ws.send_json({"type": "error", "message": f"服务端未安装 dashscope: {e}"})
+        await ws.close()
+        return
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+    state: dict = {"sentences": {}, "order": [], "complete": asyncio.Event()}
+
+    def acc_text() -> str:
+        return "".join(state["sentences"][i] for i in state["order"] if state["sentences"].get(i))
+
+    def on_sentence(result):
+        try:
+            sentence = result.get_sentence()
+        except Exception:  # noqa: BLE001
+            return
+        if not isinstance(sentence, dict):
+            sentence = {}
+        sid = sentence.get("sentence_id", 1)
+        text = sentence.get("text") or ""
+        if sid not in state["sentences"]:
+            state["order"].append(sid)
+        state["sentences"][sid] = text
+        loop.call_soon_threadsafe(
+            queue.put_nowait,
+            {
+                "type": "partial",
+                "text": acc_text(),
+                "sentence_end": bool(sentence.get("sentence_end")),
+                "sentence_id": sid,
+            },
+        )
+
+    class _Cb(RecognitionCallback):
+        def on_event(self, result):
+            on_sentence(result)
+
+        def on_complete(self):
+            loop.call_soon_threadsafe(state["complete"].set)
+            loop.call_soon_threadsafe(queue.put_nowait, {"type": "complete"})
+
+        def on_error(self, result):
+            message = getattr(result, "message", None) or "实时识别出错"
+            loop.call_soon_threadsafe(queue.put_nowait, {"type": "error", "message": f"实时识别错误: {message}"})
+
+    recognition = None
+    try:
+        dashscope.api_key = settings.AI_API_KEY
+        dashscope.base_websocket_api_url = settings.TTS_BASE_WS_URL
+        recognition = Recognition(
+            model=settings.ASR_STREAM_MODEL,
+            callback=_Cb(),
+            format="pcm",
+            sample_rate=16000,
+        )
+        await asyncio.to_thread(recognition.start)
+    except Exception as e:  # noqa: BLE001
+        await ws.send_json({"type": "error", "message": f"启动实时识别失败: {e}"})
+        await ws.close()
+        return
+
+    async def sender():
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                if item["type"] == "complete":
+                    try:
+                        await ws.send_json({"type": "done", "text": acc_text()})
+                    except Exception:  # noqa: BLE001
+                        pass
+                    break
+                try:
+                    await ws.send_json(item)
+                except Exception:  # noqa: BLE001
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+
+    send_task = asyncio.create_task(sender())
+    stopped_by_client = False
+    try:
+        while True:
+            message = await ws.receive()
+            if message["type"] == "websocket.disconnect":
+                break
+            payload = message.get("bytes")
+            if payload:
+                await asyncio.to_thread(recognition.send_audio_frame, payload)
+            elif message.get("text") == "stop":
+                stopped_by_client = True
+                break
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:  # noqa: BLE001
+        logger.warning("实时识别连接异常: %s", e)
+    finally:
+        try:
+            await asyncio.to_thread(recognition.stop)
+        except Exception:  # noqa: BLE001
+            pass
+        if stopped_by_client:
+            # 等待上游识别完最后一句，最多 4 秒
+            try:
+                await asyncio.wait_for(state["complete"].wait(), timeout=4.0)
+            except asyncio.TimeoutError:
+                try:
+                    await ws.send_json({"type": "done", "text": acc_text()})
+                    queue.put_nowait({"type": "complete"})
+                except Exception:  # noqa: BLE001
+                    pass
+        await queue.put(None)
+        try:
+            await asyncio.wait_for(send_task, timeout=1.5)
+        except Exception:  # noqa: BLE001
+            send_task.cancel()
+        try:
+            await ws.close()
+        except Exception:  # noqa: BLE001
+            pass

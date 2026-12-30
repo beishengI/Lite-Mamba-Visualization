@@ -54,7 +54,7 @@ export interface ParsedMesh {
   geometries: Record<RegionKey, MeshGeometryData | null>
 }
 
-/** 获取病例预测标签的网格（病例浏览页用） */
+/** 获取病例预测标签的网格（病例浏览页用；默认降采样 ×2，约 1/4 面数，兼顾加载与渲染性能） */
 export async function fetchCaseMesh(caseId: string, expId: string, downsample = 2): Promise<ArrayBuffer> {
   const resp = await api.get(`/cases/${caseId}/mesh`, {
     params: { exp_id: expId, downsample },
@@ -63,7 +63,7 @@ export async function fetchCaseMesh(caseId: string, expId: string, downsample = 
   return resp.data as ArrayBuffer
 }
 
-/** 获取推理结果的网格（在线推理页用，prediction_id 兼容上传任务 ID 与 demo 病例名） */
+/** 获取推理结果的网格（在线推理页用，prediction_id 兼容上传任务 ID 与 demo 病例名；默认 ×2） */
 export async function fetchPredictionMesh(predictionId: string, downsample = 2): Promise<ArrayBuffer> {
   const resp = await api.get(`/predict/result/${predictionId}/mesh`, {
     params: { downsample },

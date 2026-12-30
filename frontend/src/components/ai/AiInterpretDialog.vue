@@ -75,14 +75,14 @@
         </div>
       </div>
 
-      <!-- 右栏：解读结果 + 追问 -->
-      <div class="ai-result-col">
+      <!-- 右栏：解读结果 + 追问（整体纵向滚动，可上滚查看既往对话） -->
+      <div ref="resultColRef" class="ai-result-col">
         <!-- 加载中（尚未收到任何结果） -->
         <div v-if="loading && !result" class="ai-loading">
           <el-icon class="is-loading" :size="22"><Loading /></el-icon>
           <div class="ai-loading-text">
             <p>正在解读切片</p>
-            <p class="ai-loading-sub">Qwen3-VL 推理通常需要 30~120 秒，请稍候</p>
+            <p class="ai-loading-sub">qwen4-35b-a3b 通常数秒内返回，思考模式稍慢，请稍候</p>
           </div>
         </div>
 
@@ -99,13 +99,26 @@
           <div class="ai-content-card">
             <div class="ai-content-header">
               <span class="ai-content-label">AI 解读</span>
-              <span v-if="loading" class="ai-content-status">生成中…</span>
+              <div class="ai-content-header-right">
+                <span v-if="loading" class="ai-content-status">生成中…</span>
+                <button
+                  v-else-if="result.content"
+                  class="ai-tts-btn"
+                  :disabled="ttsLoading"
+                  :title="ttsPlaying ? '停止朗读' : '朗读解读内容'"
+                  @click="toggleTts"
+                >
+                  <el-icon :size="12">
+                    <component :is="ttsLoading ? 'Loading' : (ttsPlaying ? 'VideoPause' : 'VideoPlay')" />
+                  </el-icon>
+                  <span>{{ ttsLoading ? "合成中" : ttsPlaying ? "停止" : "朗读" }}</span>
+                </button>
+              </div>
             </div>
             <div
               class="ai-content-body md-render"
-              v-html="renderedContent"
+              v-html="loading ? withStreamingCursor(renderedContent) : renderedContent"
             ></div>
-            <span v-if="loading" class="ai-streaming-cursor">▌</span>
           </div>
 
           <!-- 追问历史（对话气泡） -->
@@ -120,27 +133,39 @@
                 <span class="ai-bubble-role">{{ m.role === 'user' ? '我的追问' : 'AI 回复' }}</span>
                 <div
                   class="ai-bubble-text md-render"
-                  v-html="renderFollowupContent(m.content)"
+                  v-html="renderFollowupContent(m.content, m.role === 'assistant' && isAssistantStreaming && i === followUps.length - 1)"
                 ></div>
-                <span v-if="m.role === 'assistant' && isAssistantStreaming" class="ai-streaming-cursor">▌</span>
               </div>
             </div>
           </div>
 
-          <!-- 追问输入区 -->
+          <!-- 追问输入区（文字 + 语音输入并存） -->
           <div class="ai-ask-area">
             <el-input
               v-model="followQuestion"
               size="small"
-              placeholder="针对该切片继续追问，如：增强区域的边界是否完整？"
-              :disabled="asking || loading"
+              placeholder="打字或点麦克风语音提问，如：增强区域的边界是否完整？"
+              :disabled="asking || loading || recording"
               @keyup.enter="sendFollowUp"
               class="ai-ask-input"
             />
             <button
+              class="ai-mic-btn"
+              :class="{ recording, busy: transcribing }"
+              :disabled="asking || loading || transcribing"
+              :title="recording ? '点击结束录音' : transcribing ? '识别中…' : '语音输入'"
+              @click="toggleVoiceInput"
+            >
+              <el-icon :size="14">
+                <component :is="transcribing ? 'Loading' : (recording ? 'VideoPause' : 'Microphone')" />
+              </el-icon>
+              <span v-if="recording">转写 {{ recordSeconds }}s</span>
+              <span v-else-if="transcribing">收尾中</span>
+            </button>
+            <button
               class="ai-send-btn"
-              :class="{ disabled: asking || loading || !followQuestion.trim() }"
-              :disabled="asking || loading || !followQuestion.trim()"
+              :class="{ disabled: asking || loading || recording || !followQuestion.trim() }"
+              :disabled="asking || loading || recording || !followQuestion.trim()"
               @click="sendFollowUp"
             >
               <el-icon :size="14">
@@ -149,6 +174,8 @@
               <span>{{ asking ? "思考中" : "追问" }}</span>
             </button>
           </div>
+          <p v-if="voiceError || followError" class="ai-voice-error">{{ voiceError || followError }}</p>
+          <p v-else-if="recording" class="ai-voice-hint">正在实时转写，文字将随说话实时出现在输入框；最长 60 秒，再次点击麦克风结束</p>
         </template>
       </div>
     </div>
@@ -170,9 +197,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from "vue";
+import { ref, computed, watch, onBeforeUnmount, nextTick } from "vue";
 import { Loading } from "@element-plus/icons-vue";
-import { interpretSliceStream, chatStream } from "../../api/ai";
+import { interpretSliceStream, chatStream, synthesizeSpeech } from "../../api/ai";
+import { startStreamingVoice, isVoiceInputSupported, type StreamingVoiceSession } from "../../utils/voiceRecorder";
 import type {
   AiChatMessage,
   InterpretSliceResponse,
@@ -267,11 +295,163 @@ const activeCompareLabels = ref<{ left: string; right: string } | null>(
 );
 const followUps = ref<{ role: "user" | "assistant"; content: string }[]>([]);
 const followQuestion = ref("");
+const resultColRef = ref<HTMLElement | null>(null);
 let seq = 0;
+
+/** 右栏是否已接近底部（流式输出时仅在用户未上翻时自动跟随） */
+function isNearBottom(): boolean {
+  const el = resultColRef.value;
+  if (!el) return true;
+  return el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+}
+
+/** 滚动到右栏底部（新消息/新回复时） */
+function scrollResultToBottom() {
+  nextTick(() => {
+    const el = resultColRef.value;
+    if (el) el.scrollTop = el.scrollHeight;
+  });
+}
+
+// ===== 语音朗读（TTS：qwen-audio-3.1-tts-flash）=====
+const ttsLoading = ref(false);
+const ttsPlaying = ref(false);
+let ttsAudio: HTMLAudioElement | null = null;
+let ttsUrl: string | null = null;
+
+function stopTts() {
+  if (ttsAudio) {
+    ttsAudio.pause();
+    ttsAudio.src = "";
+    ttsAudio = null;
+  }
+  if (ttsUrl) {
+    URL.revokeObjectURL(ttsUrl);
+    ttsUrl = null;
+  }
+  ttsPlaying.value = false;
+}
+
+async function toggleTts() {
+  if (ttsPlaying.value) {
+    stopTts();
+    return;
+  }
+  const text = result.value?.content?.replace(/[*#`>]/g, "").trim();
+  if (!text || ttsLoading.value) return;
+  ttsLoading.value = true;
+  try {
+    const blob = await synthesizeSpeech(text);
+    stopTts();
+    ttsUrl = URL.createObjectURL(blob);
+    ttsAudio = new Audio(ttsUrl);
+    ttsAudio.onended = () => { ttsPlaying.value = false; };
+    ttsAudio.onerror = () => { ttsPlaying.value = false; };
+    ttsPlaying.value = true;
+    await ttsAudio.play();
+  } catch (e: any) {
+    error.value = "语音朗读失败：" + (e?.message || "请稍后重试");
+  } finally {
+    ttsLoading.value = false;
+  }
+}
+
+// ===== 语音输入（实时流式：边说边转写，文字实时回填输入框）=====
+const recording = ref(false);
+const transcribing = ref(false);
+const recordSeconds = ref(0);
+const voiceError = ref("");
+const followError = ref("");
+let voiceSession: StreamingVoiceSession | null = null;
+let recordTimer: number | null = null;
+let voiceBaseText = "";
+
+function clearRecordTimer() {
+  if (recordTimer !== null) {
+    window.clearInterval(recordTimer);
+    recordTimer = null;
+  }
+}
+
+/** 取消录音（关闭弹窗/卸载时调用） */
+function cancelVoiceInput() {
+  clearRecordTimer();
+  if (voiceSession) {
+    try { voiceSession.cancel(); } catch { /* noop */ }
+    voiceSession = null;
+  }
+  recording.value = false;
+  transcribing.value = false;
+}
+
+/** 把实时识别文本合并到输入框（保留开始录音前已有的文字） */
+function applyVoiceText(text: string) {
+  const clean = (text || "").trim();
+  if (!clean) return;
+  followQuestion.value = voiceBaseText ? `${voiceBaseText} ${clean}` : clean;
+}
+
+async function toggleVoiceInput() {
+  if (transcribing.value) return;
+  if (recording.value) {
+    await finishVoiceInput();
+    return;
+  }
+  voiceError.value = "";
+  if (!isVoiceInputSupported()) {
+    voiceError.value = "当前浏览器不支持麦克风录音，请使用 Chrome / Edge 并允许麦克风权限";
+    return;
+  }
+  voiceBaseText = followQuestion.value.trim();
+  try {
+    voiceSession = await startStreamingVoice({
+      onPartial: (text) => applyVoiceText(text),
+      onDone: (text) => applyVoiceText(text),
+      onError: (msg) => { voiceError.value = "实时识别失败：" + msg; },
+    });
+    recording.value = true;
+    recordSeconds.value = 0;
+    recordTimer = window.setInterval(() => {
+      recordSeconds.value += 1;
+      if (recordSeconds.value >= 60) finishVoiceInput();
+    }, 1000);
+  } catch (e: any) {
+    voiceSession = null;
+    recording.value = false;
+    voiceError.value = "无法启动语音输入：" + (e?.message || "请检查浏览器麦克风权限");
+  }
+}
+
+async function finishVoiceInput() {
+  if (!voiceSession) return;
+  const session = voiceSession;
+  voiceSession = null;
+  clearRecordTimer();
+  recording.value = false;
+  transcribing.value = true;
+  try {
+    const finalText = await session.stop();
+    const clean = (finalText || "").trim();
+    if (clean) {
+      applyVoiceText(clean);
+    } else if (!followQuestion.value.trim()) {
+      voiceError.value = "未识别到有效语音，请重试";
+    }
+  } catch (e: any) {
+    voiceError.value = "语音识别失败：" + (e?.message || "请稍后重试");
+  } finally {
+    transcribing.value = false;
+  }
+}
+
+onBeforeUnmount(() => {
+  stopTts();
+  cancelVoiceInput();
+});
 
 // 弹窗每次打开时同步本地图像状态（截图来源可能已变化，组件在多次打开间复用）
 watch(visible, (v) => {
-  if (!v) return;
+  if (!v) { stopTts(); cancelVoiceInput(); return; }
   activeSrc.value = props.imageDataUrl || "";
   activeCompare.value = props.compareDataUrls ?? null;
   activeCompareLabels.value = props.compareLabels ?? null;
@@ -300,9 +480,21 @@ const isAssistantStreaming = computed(() => {
 /** 渲染后的 AI 解读内容（Markdown → HTML） */
 const renderedContent = computed(() => renderMarkdown(result.value?.content ?? ""));
 
-/** 渲染后的追问消息内容 */
-function renderFollowupContent(content: string): string {
-  return renderMarkdown(content);
+/** 把流式光标插入到最后一个文本块内部（段落/列表项末尾），避免另起一行 */
+function withStreamingCursor(html: string): string {
+  if (!html) return '<span class="ai-streaming-cursor">▌</span>';
+  const cursor = '<span class="ai-streaming-cursor">▌</span>';
+  const idxP = html.lastIndexOf("</p>");
+  const idxLi = html.lastIndexOf("</li>");
+  const idx = Math.max(idxP, idxLi);
+  if (idx === -1) return html + cursor;
+  return html.slice(0, idx) + cursor + html.slice(idx);
+}
+
+/** 渲染后的追问消息内容；streaming 时把光标贴在文字末尾 */
+function renderFollowupContent(content: string, streaming = false): string {
+  const html = renderMarkdown(content);
+  return streaming ? withStreamingCursor(html) : html;
 }
 
 const previewSrc = computed(() => {
@@ -364,10 +556,12 @@ function buildFirstUserMessage(): AiChatMessage {
       ],
     };
   }
+  // 模式一（后端快照）没有 activeSrc，首轮图片在 result.image_base64 中；
+  // 若仍取 activeSrc 会得到空字符串，上游会以 400 拒绝整段对话，追问随之失败。
   return {
     role: "user",
     content: [
-      { type: "image", image_url: activeSrc.value },
+      { type: "image", image_url: previewSrc.value },
       { type: "text", text: DEFAULT_QUESTION },
     ],
   };
@@ -380,6 +574,7 @@ function systemPrompt(): string {
 function resetConversation() {
   followUps.value = [];
   followQuestion.value = "";
+  followError.value = "";
 }
 
 // ===== 首次解读（流式）=====
@@ -390,6 +585,7 @@ async function fetchInterpretation() {
   error.value = "";
   result.value = null;
   resetConversation();
+  stopTts();
 
   const onDone = () => {
     if (mySeq === seq) loading.value = false;
@@ -512,6 +708,7 @@ async function sendFollowUp() {
   const q = followQuestion.value.trim();
   if (!q || asking.value || !result.value) return;
   asking.value = true;
+  followError.value = "";
 
   // 组装完整上下文：系统提示 + 首轮图问 + 首次解读 + 既有追问轮次 + 新问题
   const messages: AiChatMessage[] = [
@@ -528,22 +725,25 @@ async function sendFollowUp() {
   // 预置空的 AI 回复气泡，流式逐字填充
   followUps.value.push({ role: "assistant", content: "" });
   followQuestion.value = "";
+  scrollResultToBottom();
 
   chatStream(messages, {
     onDelta: (text: string) => {
+      const stick = isNearBottom();
       const last = followUps.value[followUps.value.length - 1];
       if (last && last.role === "assistant") {
         last.content += text;
       }
+      if (stick) scrollResultToBottom();
     },
     onDone: () => {
       asking.value = false;
     },
     onError: (detail: string) => {
-      // 追问失败：移除刚加入的用户气泡和空的 AI 气泡，恢复输入框内容
+      // 追问失败：移除刚加入的用户气泡和空的 AI 气泡，恢复输入框内容并原地报错
       followUps.value.splice(followUps.value.length - 2, 2);
       followQuestion.value = q;
-      error.value = detail;
+      followError.value = detail;
       asking.value = false;
     },
   }, 0.3, 1024);
@@ -573,22 +773,22 @@ async function sendFollowUp() {
 /* ===== 主体布局（左右栏发丝分隔，避免内容粘连） ===== */
 .ai-body {
   display: flex;
-  align-items: stretch;
-  border: 1px solid var(--rule);
-  border-radius: var(--r-soft);
-  overflow: hidden;
-  background: var(--surface);
+  align-items: flex-start;
+  gap: var(--sp-3);
 }
 
-/* ===== 左栏：影像预览 ===== */
+/* ===== 左栏：影像预览（独立卡片，随内容自适应高度，不被右侧长回复拉伸） ===== */
 .ai-preview-col {
   flex: none;
+  align-self: flex-start;
   width: 264px;
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
   padding: var(--sp-3);
-  border-right: 1px solid var(--rule);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-soft);
+  background: var(--surface);
 }
 
 .ai-preview {
@@ -685,10 +885,13 @@ async function sendFollowUp() {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
-  max-height: 62vh;
+  max-height: 68vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--sp-3);
   background: var(--paper);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-soft);
 }
 
 .ai-result-col::-webkit-scrollbar {
@@ -749,6 +952,7 @@ async function sendFollowUp() {
 
 /* ===== AI 内容卡片 ===== */
 .ai-content-card {
+  flex: none;
   background: var(--surface);
   border: 1px solid var(--rule);
   border-radius: var(--r-subtle);
@@ -762,6 +966,36 @@ async function sendFollowUp() {
   padding: var(--sp-2) var(--sp-3);
   background: var(--surface-sunk);
   border-bottom: 1px solid var(--rule);
+}
+
+.ai-content-header-right {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.ai-tts-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: var(--fs-micro);
+  color: var(--accent-ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ai-tts-btn:hover:not(:disabled) {
+  background: var(--surface-raise, rgba(0, 0, 0, 0.04));
+  border-color: var(--accent-ink);
+}
+
+.ai-tts-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .ai-content-label {
@@ -852,6 +1086,7 @@ async function sendFollowUp() {
 
 /* ===== 追问气泡 ===== */
 .ai-followups {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
@@ -885,18 +1120,9 @@ async function sendFollowUp() {
   color: var(--ink-2);
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-subtle);
-  /* 超长 AI 回复在气泡内部滚动 */
-  max-height: 32vh;
-  overflow-y: auto;
-}
-
-.ai-bubble-text::-webkit-scrollbar {
-  width: 4px;
-}
-
-.ai-bubble-text::-webkit-scrollbar-thumb {
-  background: var(--ink-5);
-  border-radius: 2px;
+  /* 气泡不再单独滚动：整列统一滚动，保证可上滚查看既往对话 */
+  white-space: normal;
+  word-break: break-word;
 }
 
 .ai-bubble.user .ai-bubble-text {
@@ -915,6 +1141,12 @@ async function sendFollowUp() {
   gap: var(--sp-2);
   align-items: center;
   margin-top: var(--sp-1);
+  /* 输入区吸底，上滚历史时仍可随时提问 */
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding: 8px 0 2px;
+  background: var(--paper);
 }
 
 .ai-ask-area :deep(.el-input) {
@@ -946,6 +1178,59 @@ async function sendFollowUp() {
 .ai-send-btn.disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* ===== 语音输入按钮 ===== */
+.ai-mic-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  font-size: var(--fs-meta);
+  font-weight: 500;
+  border-radius: var(--r-subtle);
+  border: 1px solid var(--rule);
+  background: var(--surface);
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+
+.ai-mic-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.ai-mic-btn.recording {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  animation: mic-pulse 1.2s ease-in-out infinite;
+}
+
+.ai-mic-btn.busy,
+.ai-mic-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@keyframes mic-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0.18); }
+  50% { box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.06); }
+}
+
+.ai-voice-error {
+  margin: 6px 2px 0;
+  font-size: var(--fs-micro);
+  color: #b0341e;
+  line-height: 1.5;
+}
+
+.ai-voice-hint {
+  margin: 6px 2px 0;
+  font-size: var(--fs-micro);
+  color: var(--ink-3);
+  line-height: 1.5;
 }
 
 /* ===== 底部按钮 ===== */

@@ -16,6 +16,8 @@ export default defineConfig({
         // 后端运行在 8200（8000/8001 留给 AI 模型服务隧道）
         target: 'http://localhost:8200',
         changeOrigin: true,
+        // 支持 /api/ai/asr/stream 的 WebSocket 实时语音转写
+        ws: true,
       },
     },
   },

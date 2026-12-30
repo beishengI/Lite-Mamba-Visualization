@@ -1,6 +1,6 @@
 import axios from 'axios'
 
-// AI 模型推理较慢（32B LLM），单独设置长超时
+// AI 模型推理较慢（云端 35B MoE + 思考模式），单独设置长超时
 const api = axios.create({ baseURL: '/api', timeout: 200000 })
 
 // ===== 类型定义 =====
@@ -144,7 +144,7 @@ async function consumeSseStream(
 
 // ===== API =====
 
-/** 聚合查询两个模型服务（Qwen3-VL / BGE-M3）的健康状态 */
+/** 聚合查询两个模型服务（qwen4-35b-a3b / BGE-M3）的健康状态 */
 export async function getAiHealth(): Promise<AiHealthResponse> {
   const res = await api.get('/ai/health', { timeout: 15000 })
   return res.data
@@ -202,6 +202,26 @@ export function chatStream(
     max_tokens: maxTokens,
     stream: true,
   }, callbacks)
+}
+
+/** 文本转语音（qwen-audio-3.1-tts-flash）：返回 mp3 Blob，供朗读播放 */
+export async function synthesizeSpeech(text: string, voice?: string): Promise<Blob> {
+  const res = await api.post('/ai/tts', { text, voice }, { responseType: 'blob', timeout: 120000 })
+  return res.data as Blob
+}
+
+export interface AiAsrResponse {
+  text: string
+  duration_ms: number
+  model: string
+}
+
+/** 语音识别（qwen-audio-3.1-asr-flash）：上传 wav 音频 → 中文转写文本 */
+export async function transcribeAudio(blob: Blob, filename = 'voice.wav'): Promise<AiAsrResponse> {
+  const form = new FormData()
+  form.append('file', blob, filename)
+  const res = await api.post('/ai/asr', form, { timeout: 90000 })
+  return res.data
 }
 
 /** 文本向量化代理（BGE-M3） */

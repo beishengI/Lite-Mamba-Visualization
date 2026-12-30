@@ -10,7 +10,7 @@
 - 后端：Python 3.10+ · FastAPI · SQLAlchemy + SQLite · Pydantic Settings · httpx（入口 `backend/main.py`）
 - 前端：Vue 3.5 + TypeScript · Vite 8 · Element Plus · ECharts(vue-echarts) · Pinia · Vue Router
 - 部署：Docker Compose + Nginx（`docker/`，服务名 viz-backend / viz-frontend）
-- 环境：Windows 开发机 + Git Bash；远程 HPC GPU 节点承载 AI 模型服务
+- 环境：Windows 开发机 + Git Bash；LLM 走云端 API Key（qwen4-35b-a3b），BGE-M3 仍由远程 HPC GPU 节点承载
 
 ## 端口与外部服务契约（最易踩坑处）
 
@@ -18,12 +18,14 @@
 |------|------|------|
 | 5173 | Vite 前端开发服务器 | `/api` 代理转发至 8200 |
 | 8200 | FastAPI 后端 | **固定端口** |
-| 8000 | Qwen3-VL-32B LLM（OpenAI 兼容 /v1/chat/completions） | HPC 经 SSH 反向隧道映射，勿占用 |
+| 8000 | （已停用）原 Qwen3-VL-32B 本地服务 | LLM 已改走云端 API，端口保留不再占用 |
 | 8001 | BGE-M3 Embedding（OpenAI 兼容 /v1/embeddings） | HPC 经 SSH 反向隧道映射，勿占用 |
 
-- 模型服务在 HPC GPU 节点运行（tmux/srun 流程见 `qwen3-VL-32B.txt`；隧道命令与服务 Key 见 `Agent/API_KEY.md`）。
-- 后端绝不能监听 8000/8001；改动端口前必须确认隧道映射关系。
-- 前端**禁止直连** 8000/8001，所有 AI 请求统一走后端 `/api/ai/*` 代理网关。
+- **LLM**：`qwen4-35b-a3b`（OpenAI 兼容 `/chat/completions`，默认阿里云百炼端点），配置在 `backend/.env`：`LLM_BASE_URL / LLM_MODEL / LLM_ENABLE_THINKING / AI_API_KEY`；`ai_service.py` 已将内部 `image` 多模态项归一化为 `image_url`。
+- **TTS**：`qwen-audio-3.1-tts-flash`（DashScope TTS v2，`TTS_BASE_WS_URL / TTS_MODEL / TTS_VOICE`），端点 `POST /api/ai/tts`，依赖 `dashscope`。
+- **ASR**：`qwen-audio-3.1-asr-flash`（Qwen-Audio ASR HTTP API，`ASR_URL / ASR_MODEL`，非 OpenAI 兼容路径 `.../multimodal-generation/generation`），端点 `POST /api/ai/asr`（multipart 上传 wav）；前端 `utils/voiceRecorder.ts` 用 Web Audio 录 16kHz 单声道 WAV，识别后回填追问输入框，与文字输入并存，内置医学热词。
+- **Embedding**：BGE-M3 仍在 HPC，经 SSH 反向隧道映射本机 8001（隧道命令见 `Agent/API_KEY.md`）。
+- 后端绝不能监听 8000/8001；前端**禁止直连**任何模型服务，所有 AI 请求统一走后端 `/api/ai/*` 代理网关。
 
 ## 开发命令
 
@@ -42,7 +44,7 @@
 ## 项目结构与分层规则
 
 - `backend/app/api/` — 路由层：只做参数校验与转发，业务逻辑下沉 services
-- `backend/app/services/` — 业务层；`ai_service.py` 是模型服务网关（统一认证/超时/错误归一化，抛 `AiUpstreamError`）
+- `backend/app/services/` — 业务层；`ai_service.py` 是模型服务网关（统一认证/超时/错误归一化/多模态消息适配，抛 `AiUpstreamError`），LLM 为云端 API Key 模式
 - `backend/app/models/`(SQLAlchemy) 与 `backend/app/schemas/schemas.py`(Pydantic 集中定义)
 - `backend/app/core/config.py` — 所有路径/端口/AI 配置的**唯一来源**（pydantic-settings 读 `backend/.env`，有默认值可零配置运行）
 - `frontend/src/api/*.ts` — 与后端路由模块一一对应（cases/experiments/metrics/predict/export/ai/mesh）
@@ -84,7 +86,7 @@
   且宣称 ESLint（实际仅有 vue-tsc）、引用的依赖清单缺 httpx、CORS 描述不全。
   PDF 导出的 weasyprint/reportlab 是函数内懒加载的可选依赖，不在 requirements.txt 属正常现象
 - `论文实验模型可视化系统-开发规划方案.md` — 历史规划稿，功能已全部落地，一般无需查阅
-- `Agent/` — HPC 侧模型服务源码（Qwen3-VL Transformers 服务、BGE-M3、推理与监控脚本），属部署工件，一般不在本仓库迭代
+- `Agent/` — HPC 侧历史模型服务源码（原 Qwen3-VL Transformers 服务、BGE-M3、推理与监控脚本）；LLM 现已切云端，仅 BGE-M3 仍在用，属部署工件一般不在本仓库迭代
 - Agent 方法论知识库（仓库外）：`D:\Knowlege\LLM_Wiki_INDEX.md`（按主题索引入口）、`D:\Knowlege\harness讲义.pdf`（harness/工具调用原理）
 
 ## Git 工作流
